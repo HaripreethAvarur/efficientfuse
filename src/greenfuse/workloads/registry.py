@@ -1,30 +1,55 @@
-"""Resolve workload names without storing manually written partition variants."""
+"""Workload catalog. Each workload is one file in workloads/catalog/; adding a file adds a workload.
 
-from .definitions import make_workload_w3, make_workload_w6, workload_w1, workload_w2, workload_w4, workload_w5
-from .specs import w1_spec, w2_spec, w3_spec, w4_spec, w5_spec, w6_spec
+A catalog file defines WORKLOAD = Workload(...). The file name (w1.py -> "w1") is the workload name used
+by `python main.py w1` and by the results folder results/w1/.
+"""
 
-WORKLOADS = {
-    "w1": "relu(x + bias) + residual",
-    "w2": "gelu(x @ weight + bias)",
-    "w3": "gelu(layer_norm(x + residual))",
-    "w4": "h = x + bias; h - h.mean(-1, keepdim=True)",
-    "w5": "softmax(gelu(x + bias), -1)",
-    "w6": "gelu(layer_norm(x + residual) @ weight + bias)",
-}
-_SPECS = {"w1": w1_spec, "w2": w2_spec, "w3": w3_spec, "w4": w4_spec, "w5": w5_spec, "w6": w6_spec}
+from dataclasses import dataclass
+import importlib
+from pathlib import Path
+import re
+from typing import Callable
 
+from .specs import TensorSpec, WorkloadSpec
 
-def get_workload(name: str, *, n: int | None = None):
-    """n (row width) is needed only by workloads whose graph depends on it (w3's LayerNorm)."""
-    if name not in WORKLOADS:
-        raise ValueError(f"Unknown workload {name!r}; supported workloads: {', '.join(WORKLOADS)}")
-    if name in ("w3", "w6"):
-        if n is None:
-            raise ValueError(f"{name} needs the row width n to build its LayerNorm")
-        return make_workload_w3(n) if name == "w3" else make_workload_w6(n)
-    return {"w1": workload_w1, "w2": workload_w2, "w4": workload_w4, "w5": workload_w5}[name]
+CATALOG = Path(__file__).with_name("catalog")
 
 
-def get_workload_spec(name: str, *, m: int = 32, n: int = 256, seed: int = 0):
-    get_workload(name, n=n)
-    return _SPECS[name](m, n, seed=seed)
+@dataclass(frozen=True)
+class Workload:
+    formula: str          # one line, shown in the results tables
+    inputs: Callable      # (m, n) -> {"x": (m, n), "bias": (n,), ...}; names must match the function's arguments
+    build: Callable       # n -> function(**inputs) that returns one tensor; n is the row width
+    shapes: tuple         # default [M, N] shapes measured by `python main.py <name>`
+    gemm_backend: str = "default"  # matmul policy (default = cuBLAS); see compiler/inductor.py
+    rtol: float = 1e-5    # every grouping must match eager PyTorch within these tolerances
+    atol: float = 1e-5
+    why: str = ""         # the hypothesis: why splitting might beat full fusion here
+
+
+def natural_key(name):
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name)]
+
+
+def workload_names():
+    """Names come from file names, so listing workloads never imports PyTorch."""
+    return tuple(sorted((p.stem for p in CATALOG.glob("*.py") if not p.stem.startswith("_")), key=natural_key))
+
+
+def get_definition(name):
+    if name not in workload_names():
+        raise ValueError(f"Unknown workload {name!r}; available: {', '.join(workload_names())}")
+    definition = getattr(importlib.import_module(f"greenfuse.workloads.catalog.{name}"), "WORKLOAD", None)
+    if not isinstance(definition, Workload):
+        raise TypeError(f"workloads/catalog/{name}.py must define WORKLOAD = Workload(...)")
+    return definition
+
+
+def get_workload(name, *, n):
+    """The eager PyTorch function for row width n (the reference every grouping is checked against)."""
+    return get_definition(name).build(n)
+
+
+def get_workload_spec(name, *, m, n, seed=0):
+    inputs = get_definition(name).inputs(m, n)
+    return WorkloadSpec(name=name, inputs=tuple(TensorSpec(key, tuple(shape)) for key, shape in inputs.items()), seed=seed)

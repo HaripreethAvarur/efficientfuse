@@ -1,91 +1,70 @@
 # efficientfuse (GreenFuse)
 
-GreenFuse tests whether different ways of grouping GPU operations for compilation (TorchInductor), with or without CUDA Graph replay, reduce GPU energy while staying within 5% of the fastest runtime. The Python package and command are named `greenfuse`.
+**Question:** when PyTorch compiles a chain of GPU operations, is fusing everything into one kernel always the most energy-efficient choice, or can a partial grouping use less GPU energy?
 
-- **Results:** [results/haripreeth/README.md](results/haripreeth/README.md) (W1 + sin/tanh fan-out screen) and [results/bhargav/README.md](results/bhargav/README.md) (W1–W6, exp3–exp14).
-- **History:** what was done in each version, and why, is in [PROJECT_VERSION_LOG.md](PROJECT_VERSION_LOG.md).
+For each workload and shape, GreenFuse measures **every grouping** of the operations (full fusion, every partial grouping, fully separate), each in **ordinary launch** and **CUDA Graph replay** mode, plus eager PyTorch. Then it picks the **lowest-energy grouping whose runtime is within 5%, 10%, and 15% of the fastest**. Energy is the main metric; runtime, average power, energy-delay product, and kernel count are reported next to it. The 5% winner is checked by a second, fresh run.
 
-| Workload | Calculation |
-|---|---|
-| `w1` | `relu(x + bias) + residual` |
-| `w2` | `gelu(x @ weight + bias)` |
-| `w3` | `gelu(layer_norm(x + residual))` |
-| `w4` | `h = x + bias; h - h.mean(-1, keepdim=True)` |
-| `w5` | `softmax(gelu(x + bias), -1)` |
-| `w6` | `gelu(layer_norm(x + residual) @ weight + bias)` |
+**Results:** [results/README.md](results/README.md). **History and findings:** [PROJECT_VERSION_LOG.md](PROJECT_VERSION_LOG.md).
 
-## Repository structure
+## Setup (once)
 
-```
-efficientfuse/
-├── src/greenfuse/          the package
-│   ├── cli.py              MAIN ENTRY POINT: the `greenfuse` command (inspect, calibrate, run, benchmark, select, report)
-│   ├── workloads/          workloads W1–W6
-│   ├── graph/, partition/  capture the op graph and enumerate groupings (p00 full, p01, p10, p11 separate)
-│   ├── compiler/           compile each group with TorchInductor, read kernel evidence
-│   ├── execution/          ordinary launch and CUDA Graph replay executors
-│   ├── measurement/        runtime and NVML GPU energy measurement
-│   ├── planner/            select within the 5% runtime bound, validate, cache decisions
-│   └── naming.py           readable grouping names (full, first_pair, last_pair, separate)
-├── configs/                experiment configs (YAML), one per experiment
-├── scripts/
-│   ├── check_environment.py, check_execution.py   setup checks
-│   ├── export_experiment.py                       planner run -> readable summary.csv + plot
-│   ├── compare_workloads.py, threshold_sensitivity.py   cross-experiment tables (Bhargav)
-│   ├── screen_candidates.py, profile_kernels.py, quick_energy.py   manual GPU tools (Bhargav)
-│   ├── exp3_screen_fanout.py                      sin/tanh fan-out screen (standalone)
-│   ├── exp3_inspect_kernels.py, exp3_trace_report.py   fan-out screen kernel analysis
-│   └── slurm/                                     Slurm jobs
-├── tests/                  unit, integration, and GPU tests
-├── results/                all measured results: haripreeth/ and bhargav/, one folder per person
-├── docs/SETUP.md           detailed setup and command reference
-└── PROJECT_VERSION_LOG.md  history: what changed in each version, findings, mistakes, reasons
-```
-
-## Reproduce
-
-Needs a Linux machine with a whole NVIDIA GPU (results were measured on an A40) and gcc ≥ 9 (on Great Lakes: `module load gcc/13.2.0`).
-
-**1. Install**
+Needs a whole NVIDIA GPU (we use A40s on Great Lakes) and gcc ≥ 9.
 
 ```bash
 git clone https://github.com/HaripreethAvarur/efficientfuse.git && cd efficientfuse
 conda create -n env_scalable python=3.11 -y && conda activate env_scalable
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
-pip install -e ".[config,measurement,analysis,test]"
-export CC=$(which gcc) CXX=$(which g++)
+pip install -e ".[measurement,analysis,config,test]"
+python main.py check          # CPU only: every workload builds and every grouping matches eager PyTorch
 ```
 
-Bhargav's W1–W6 runs used PyTorch 2.10.0+cu128 with a venv instead; see [results/bhargav/README.md](results/bhargav/README.md#reproduce).
+Everyone should use the same PyTorch version, so numbers can be compared across workloads.
 
-**2. Check the setup** (optional)
+## Run
 
 ```bash
-python scripts/check_environment.py --device cuda:0 --exclusive-gpu --output results/haripreeth/setup/environment.json
-GREENFUSE_RUN_GPU_TESTS=1 GREENFUSE_EXCLUSIVE_GPU=1 python -m unittest discover -s tests
+python main.py list                        # workloads, default shapes, which are done
+sbatch run.sh w4                           # measure w4 on a GPU node (activate your env first)
+sbatch run.sh w4 --shapes 8192x8192        # chosen shapes
+sbatch run.sh all                          # every workload (several hours)
+python main.py summarize                   # rebuild results/ tables and plots from saved data (no GPU)
 ```
 
-**3. W1, all groupings at all shapes** (covers Experiments 1 and 2)
+On a GPU node you already hold, `bash run.sh w4` or `python main.py w4` does the same thing. One shape with 9 candidates takes about 15–20 minutes; W6 has 33 candidates per shape and takes about an hour.
 
-```bash
-greenfuse calibrate --config configs/all_groupings_w1_all_shapes.yaml --exclusive-gpu \
-  --output-dir results/runs/all_groupings --cache-dir results/decisions
+Each run writes `results/<workload>/<shape>/` and refreshes the overview in `results/`. Commit `results/` with your change. If two people's `results/README.md` (or the other generated tables) conflict in a merge, accept either version and run `python main.py summarize`, which rebuilds them from everyone's raw data.
 
-# Repeat for each shape; <run>/<id> are printed by calibrate
-python scripts/export_experiment.py results/runs/all_groupings/<run>/w1_4096x4096/<id> \
-  results/haripreeth/all_groupings_w1_all_shapes/4096x4096 --shape 4096x4096
+## What you get
+
+| File | Contents |
+|---|---|
+| `results/README.md` | Every workload and shape: the winner at 5/10/15% and its energy relative to full fusion |
+| `results/energy_vs_full.png` | The same as a chart: below 1.0 means a split saves energy |
+| `results/summary.csv`, `selections.csv` | All candidates and all winners, every workload, in one table each |
+| `results/<workload>/<shape>/` | `summary.csv` (both passes), `selection.csv`, `runtime_vs_energy.png`, `raw/` evidence |
+| `runs/` (not in git) | Full planner output: kernel traces, logs (`runs/<workload>/<shape>/run.log`), decision cache |
+
+## Add a workload
+
+1. Copy a file in [src/greenfuse/workloads/catalog/](src/greenfuse/workloads/catalog/), e.g. `w4.py` → `w7.py`. The file name is the workload name.
+2. Write the function, its inputs as `(m, n) -> {name: shape}` (names must match the function's arguments), default `shapes`, and `why` you expect splitting might win.
+3. `python main.py check w7`. If it reports an unsupported operation, add the op to `targets` in [graph/capture.py](src/greenfuse/graph/capture.py) and `SUPPORTED_TARGETS` in [graph/validate.py](src/greenfuse/graph/validate.py).
+4. `sbatch run.sh w7`, then commit the catalog file and `results/`.
+
+Workloads must be a chain where each operation uses the previous one, though it may also reuse earlier results (fan-out). The planner tries every cut point, so a chain of k operations has 2^(k−1) groupings. The current limit is 256 (9 operations).
+
+## Code map
+
 ```
-
-Experiments 1 and 2 alone: use `configs/exp1_w1_small_last_pair_full.yaml` or `configs/exp2_w1_large_last_pair_full.yaml` in the same command.
-
-**4. Any other experiment (W1–W6, exp3–exp14):** same `greenfuse calibrate` command with `configs/expN_*.yaml`.
-
-**5. Sin/tanh fan-out screen** (where partial fusion wins; not the same as `configs/exp3_*`)
-
-```bash
-sbatch scripts/slurm/exp3_fanout_screen.sbatch     # set your own --account first, or run its python command directly
-python scripts/exp3_inspect_kernels.py             # generated Triton code + per-kernel analysis
-python scripts/exp3_trace_report.py --shape 8192x8192
+main.py                         the only entry point; run.sh wraps it for Slurm
+src/greenfuse/
+  workloads/catalog/            ONE FILE PER WORKLOAD
+  pipeline.py                   check / run / summarize: the fixed measurement policy lives here
+  report.py                     tables, 5/10/15% selection, plots (no GPU)
+  graph/, partition/            capture the op graph, enumerate every grouping
+  compiler/, execution/         TorchInductor per group; ordinary launch and CUDA Graph replay
+  measurement/                  runtime and NVML GPU-energy windows
+  planner/                      selection within the allowance, fresh validation, decision cache
+tests/                          python -m unittest discover -s tests   (GPU tests: GREENFUSE_RUN_GPU_TESTS=1)
+results/archive/, configs/archive/, scripts/archive/, docs/archive/   earlier runs and tools (v1–v7)
 ```
-
-Outputs go to `results/haripreeth/exp3_fanout_screen/`.

@@ -4,9 +4,9 @@ import unittest
 
 from greenfuse.graph.capture import capture_graph
 from greenfuse.graph.ir import ValueRef
-from greenfuse.workloads.definitions import workload_w1
+from tests.helpers import workload_w1
 from greenfuse.workloads.inputs import make_inputs, validate_inputs
-from greenfuse.workloads.specs import w1_spec
+from tests.helpers import w1_spec
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 

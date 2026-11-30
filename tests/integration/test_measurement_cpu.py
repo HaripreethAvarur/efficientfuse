@@ -13,9 +13,9 @@ from greenfuse.measurement.runner import MeasurementCandidate, MeasurementConfig
 from greenfuse.partition.build import build_partition
 from greenfuse.partition.enumerate import enumerate_partitions
 from greenfuse.results import load_report
-from greenfuse.workloads.definitions import workload_w1
+from tests.helpers import workload_w1
 from greenfuse.workloads.inputs import make_inputs
-from greenfuse.workloads.specs import w1_spec
+from tests.helpers import w1_spec
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch") is not None, "Requires optional PyTorch")

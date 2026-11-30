@@ -3,7 +3,7 @@ import unittest
 
 from greenfuse.execution.buffers import InputContract, StaticBuffers, UnsupportedExecutionError
 from greenfuse.workloads.inputs import make_inputs
-from greenfuse.workloads.specs import w1_spec
+from tests.helpers import w1_spec
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch") is not None, "Execution buffer tests require optional PyTorch")

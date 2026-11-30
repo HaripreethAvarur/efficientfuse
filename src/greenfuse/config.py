@@ -9,6 +9,7 @@ import re
 
 from .measurement.runner import MeasurementConfig
 from .results import portable
+from .workloads.registry import workload_names
 
 
 @dataclass(frozen=True)
@@ -40,8 +41,8 @@ class ExperimentConfig:
     replay_input_refresh: str = "always"
 
     def __post_init__(self):
-        if self.workload not in ("w1", "w2", "w3", "w4", "w5", "w6") or self.dtype != "float32" or self.layout != "contiguous":
-            raise ValueError("Supported experiments are w1-w6 with contiguous float32 inputs")
+        if self.workload not in workload_names() or self.dtype != "float32" or self.layout != "contiguous":
+            raise ValueError(f"Supported workloads are {', '.join(workload_names())} with contiguous float32 inputs")
         if not isinstance(self.shapes, tuple) or not self.shapes:
             raise ValueError("shapes must be a nonempty sequence of [M, N] pairs")
         for shape in self.shapes:

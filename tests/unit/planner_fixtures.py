@@ -8,7 +8,7 @@ from greenfuse.partition.enumerate import enumerate_partitions
 from greenfuse.planner.candidates import combine_candidates
 from greenfuse.planner.identity import build_identity
 from greenfuse.results import Trial, fingerprint, portable
-from greenfuse.workloads.specs import w1_spec
+from tests.helpers import w1_spec
 
 
 def synthetic_report(*, fresh=False, costs=None, exclusion_policy="none"):

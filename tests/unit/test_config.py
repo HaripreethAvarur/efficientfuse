@@ -39,8 +39,8 @@ class ConfigTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("yaml"), "YAML needs optional PyYAML")
     def test_yaml_examples_and_duplicate_keys(self):
         root = Path(__file__).resolve().parents[2]
-        self.assertEqual(len(load_config(root / "configs/midpoint.yaml").shapes), 6)
-        self.assertEqual(load_config(root / "configs/smoke.yaml"), ExperimentConfig())
+        self.assertEqual(len(load_config(root / "configs/archive/midpoint.yaml").shapes), 6)
+        self.assertEqual(load_config(root / "configs/archive/smoke.yaml"), ExperimentConfig())
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "config.yaml"
             path.write_text("rounds: 3\nrounds: 5\n")

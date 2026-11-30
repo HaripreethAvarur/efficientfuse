@@ -35,7 +35,7 @@ class NewWorkloadTests(unittest.TestCase):
                         torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
 
     def test_fan_out_group_exports_reused_value(self):
-        captured = capture_graph(get_workload("w4"))
+        captured = capture_graph(get_workload("w4", n=16))
         partitions = enumerate_partitions(captured.description)
         first_pair, = select_partitions(partitions, ["first_pair"])
         first, second = build_partition(captured, first_pair).groups
@@ -45,10 +45,13 @@ class NewWorkloadTests(unittest.TestCase):
         self.assertEqual([g.bindings.output_ids for g in build_partition(captured, separate).groups],
                          [("op_0",), ("op_1",), ("op_2",)])
 
-    def test_w3_requires_row_width(self):
-        for name in ("w3", "w6"):
-            with self.assertRaises(ValueError):
-                get_workload(name)
+    def test_every_catalog_workload_passes_the_cpu_check(self):
+        from greenfuse.pipeline import check
+        from greenfuse.workloads.registry import workload_names
+
+        for name in workload_names():
+            with self.subTest(workload=name):
+                self.assertGreaterEqual(check(name, log=lambda _: None), 1)
 
     def test_fuse_epilogue_uses_triton_only_for_gemm_plus_epilogue_groups(self):
         from greenfuse.compiler.inductor import CompilerConfig
@@ -71,9 +74,9 @@ class NewWorkloadTests(unittest.TestCase):
         import torch
         from greenfuse.compiler.inductor import compile_partition
 
-        captured = capture_graph(get_workload("w4"))
+        captured = capture_graph(get_workload("w4", n=16))
         inputs = make_inputs(get_workload_spec("w4", m=8, n=16))
-        expected = get_workload("w4")(**inputs)
+        expected = get_workload("w4", n=16)(**inputs)
         for partition in enumerate_partitions(captured.description):
             with self.subTest(partition=partition.id):
                 compiled = compile_partition(build_partition(captured, partition), inputs, allow_cpu=True)
