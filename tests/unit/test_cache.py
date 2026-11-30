@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from greenfuse.execution.prepare import ExecutionRecord, PreparedExecution
-from greenfuse.planner.cache import DecisionCache
-from greenfuse.planner.dispatch import ExecutorRegistry
-from greenfuse.results import fingerprint
+from efficientfuse.execution.prepare import ExecutionRecord, PreparedExecution
+from efficientfuse.planner.cache import DecisionCache
+from efficientfuse.planner.dispatch import ExecutorRegistry
+from efficientfuse.records import fingerprint
 from tests.unit.planner_fixtures import synthetic_report
 
 
@@ -91,8 +91,12 @@ class ExecutorRegistryTests(unittest.TestCase):
     def test_same_process_reuses_executor_and_context_changes_rebuild(self):
         factory = Mock(side_effect=self.factory)
         registry = ExecutorRegistry()
-        first, reused, _ = registry.acquire("key", factory, context_token="stream1", require_gpu=False)
-        second, reused, seconds = registry.acquire("key", factory, context_token="stream1", require_gpu=False)
+        first, reused, _ = registry.acquire(
+            "key", factory, context_token="stream1", require_gpu=False
+        )
+        second, reused, seconds = registry.acquire(
+            "key", factory, context_token="stream1", require_gpu=False
+        )
         self.assertIs(first, second)
         self.assertTrue(reused)
         self.assertEqual(seconds, 0)

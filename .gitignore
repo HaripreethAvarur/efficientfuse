@@ -21,12 +21,9 @@ torchinductor_*/
 *.o
 *.ptx
 *.cubin
-# Generated measurements, decisions, profiles and plots
-results/*
-!results/README.md
-# Published experiment results (planner cache in results/decisions stays local)
-!results/haripreeth/
-!results/bhargav/
+# Local working files: full planner output, kernel traces, decision cache, logs.
+# results/ is committed; main.py copies the evidence it needs there.
+runs/
 outputs/
 tmp/
 slurm-*.out

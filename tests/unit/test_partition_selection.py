@@ -1,6 +1,6 @@
 import unittest
 
-from greenfuse.partition.enumerate import enumerate_partitions, select_partitions
+from efficientfuse.partition.enumerate import enumerate_partitions, select_partitions
 from tests.unit.test_partition_enumeration import chain
 
 
@@ -17,7 +17,10 @@ class PartitionSelectionTests(unittest.TestCase):
         self.assertEqual(first_pair.groups, (("op_0", "op_1"), ("op_2",)))
 
     def test_ids_and_duplicates(self):
-        self.assertEqual([p.id for p in select_partitions(self.plans, ["p11", "separate", "p01"])], ["p11", "p01"])
+        self.assertEqual(
+            [p.id for p in select_partitions(self.plans, ["p11", "separate", "p01"])],
+            ["p11", "p01"],
+        )
 
     def test_unknown_name_fails(self):
         with self.assertRaises(ValueError):

@@ -6,29 +6,34 @@ import tempfile
 import unittest
 
 from tests.gpu import GPU_SKIP_REASON, gpu_tests_enabled
-from greenfuse.execution.prepare import prepare_execution
-from greenfuse.graph.capture import capture_graph
-from greenfuse.measurement.energy import NvmlEnergyMeter, measure_energy
-from greenfuse.measurement.timing import calibrate_iterations, measure_timing
-from greenfuse.partition.build import build_partition
-from greenfuse.partition.enumerate import enumerate_partitions
-from greenfuse.workloads.definitions import workload_w1
-from greenfuse.workloads.inputs import make_inputs
-from greenfuse.workloads.specs import w1_spec
+from efficientfuse.execution.prepare import prepare_execution
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.measurement.energy import NvmlEnergyMeter, measure_energy
+from efficientfuse.measurement.timing import calibrate_iterations, measure_timing
+from efficientfuse.partition.build import build_partition
+from efficientfuse.partition.enumerate import enumerate_partitions
+from tests.helpers import workload_w1
+from efficientfuse.workloads.inputs import make_inputs
+from tests.helpers import capture_w1, w1_spec
 
 
 @unittest.skipUnless(gpu_tests_enabled(), GPU_SKIP_REASON)
 class GpuMeasurementTests(unittest.TestCase):
     def setUp(self):
         self.inputs = make_inputs(w1_spec(), device="cuda:0")
-        graph = capture_graph(workload_w1)
+        graph = capture_w1()
         self.built = build_partition(graph, enumerate_partitions(graph.description)[0])
 
     def test_completed_timing_for_launch_and_graph(self):
         with tempfile.TemporaryDirectory() as root:
             for mode in ("launch", "graph"):
-                prepared = prepare_execution(self.built, self.inputs, mode=mode, reference=workload_w1,
-                                             trace_path=Path(root) / f"{mode}.json")
+                prepared = prepare_execution(
+                    self.built,
+                    self.inputs,
+                    mode=mode,
+                    reference=workload_w1,
+                    trace_path=Path(root) / f"{mode}.json",
+                )
                 self.assertIsNotNone(prepared.executor, prepared.record.reason)
                 try:
                     if not prepared.record.ready_for_gpu_measurement:
@@ -41,9 +46,12 @@ class GpuMeasurementTests(unittest.TestCase):
                     prepared.close()
 
     def test_real_nvml_counter_window(self):
-        if os.environ.get("GREENFUSE_EXCLUSIVE_GPU") != "1":
-            self.skipTest("Set GREENFUSE_EXCLUSIVE_GPU=1 only in a whole-physical-GPU exclusive allocation")
+        if os.environ.get("EFFICIENTFUSE_EXCLUSIVE_GPU") != "1":
+            self.skipTest(
+                "Set EFFICIENTFUSE_EXCLUSIVE_GPU=1 only in a whole-physical-GPU exclusive allocation"
+            )
         import torch
+
         meter = NvmlEnergyMeter.open(torch.device("cuda:0"), exclusive_gpu=True)
         prepared = None
         try:

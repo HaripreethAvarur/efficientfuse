@@ -1,16 +1,22 @@
 import json
 import unittest
 
-from greenfuse.graph.ir import InputBinding, NormalizedGraph, Operation, ValueRef
-from greenfuse.graph.validate import UnsupportedGraphError, validate_graph
-from greenfuse.partition.enumerate import (
-    PartitionSpec, SearchSpaceTooLarge, enumerate_partitions, groups_from_cuts, validate_partition,
+from efficientfuse.graph.ir import InputBinding, NormalizedGraph, Operation, ValueRef
+from efficientfuse.graph.validate import UnsupportedGraphError, validate_graph
+from efficientfuse.partition.enumerate import (
+    PartitionSpec,
+    SearchSpaceTooLarge,
+    enumerate_partitions,
+    groups_from_cuts,
+    validate_partition,
 )
 
 
 def chain(length):
     operations = tuple(
-        Operation(f"op_{i}", "relu", "torch.relu", (ValueRef("input_0" if i == 0 else f"op_{i-1}"),))
+        Operation(
+            f"op_{i}", "relu", "torch.relu", (ValueRef("input_0" if i == 0 else f"op_{i-1}"),)
+        )
         for i in range(length)
     )
     return NormalizedGraph((InputBinding("input_0", "x"),), operations, ValueRef(f"op_{length-1}"))
@@ -27,18 +33,24 @@ class PartitionEnumerationTests(unittest.TestCase):
                 self.assertEqual(len({plan.key for plan in plans}), len(plans))
                 for plan in plans:
                     validate_partition(graph, plan)
-                    self.assertEqual(tuple(node for group in plan.groups for node in group), tuple(op.id for op in graph.operations))
+                    self.assertEqual(
+                        tuple(node for group in plan.groups for node in group),
+                        tuple(op.id for op in graph.operations),
+                    )
                     self.assertEqual(len(plan.groups), sum(plan.cuts) + 1)
                 self.assertEqual(plans, enumerate_partitions(graph))
 
     def test_w1_boundary_meaning(self):
         plans = {plan.id: plan.groups for plan in enumerate_partitions(chain(3))}
-        self.assertEqual(plans, {
-            "p00": (("op_0", "op_1", "op_2"),),
-            "p01": (("op_0", "op_1"), ("op_2",)),
-            "p10": (("op_0",), ("op_1", "op_2")),
-            "p11": (("op_0",), ("op_1",), ("op_2",)),
-        })
+        self.assertEqual(
+            plans,
+            {
+                "p00": (("op_0", "op_1", "op_2"),),
+                "p01": (("op_0", "op_1"), ("op_2",)),
+                "p10": (("op_0",), ("op_1", "op_2")),
+                "p11": (("op_0",), ("op_1",), ("op_2",)),
+            },
+        )
         self.assertEqual(enumerate_partitions(chain(1))[0].id, "p_single")
 
     def test_search_limit_rejects_instead_of_truncating(self):
@@ -55,7 +67,13 @@ class PartitionEnumerationTests(unittest.TestCase):
     def test_empty_and_invalid_cuts(self):
         with self.assertRaises(UnsupportedGraphError):
             enumerate_partitions(chain(0))
-        for nodes, cuts in [((), ()), (("a", "a"), (1,)), (("a", "b"), ()), (("a", "b"), (2,)), (("a", "b"), (True,))]:
+        for nodes, cuts in [
+            ((), ()),
+            (("a", "a"), (1,)),
+            (("a", "b"), ()),
+            (("a", "b"), (2,)),
+            (("a", "b"), (True,)),
+        ]:
             with self.subTest(nodes=nodes, cuts=cuts), self.assertRaises(ValueError):
                 groups_from_cuts(nodes, cuts)
 
@@ -77,7 +95,11 @@ class PartitionEnumerationTests(unittest.TestCase):
             self.assertEqual(json.loads(json.dumps(plan.to_dict())), plan.to_dict())
 
     def test_reject_unknown_dependency(self):
-        graph = NormalizedGraph((InputBinding("i", "x"),), (Operation("a", "relu", "torch.relu", (ValueRef("missing"),)),), ValueRef("a"))
+        graph = NormalizedGraph(
+            (InputBinding("i", "x"),),
+            (Operation("a", "relu", "torch.relu", (ValueRef("missing"),)),),
+            ValueRef("a"),
+        )
         with self.assertRaisesRegex(UnsupportedGraphError, "dependency"):
             validate_graph(graph)
 

@@ -1,12 +1,14 @@
 import importlib.util
 import unittest
 
-from greenfuse.execution.buffers import InputContract, StaticBuffers, UnsupportedExecutionError
-from greenfuse.workloads.inputs import make_inputs
-from greenfuse.workloads.specs import w1_spec
+from efficientfuse.execution.buffers import InputContract, StaticBuffers, UnsupportedExecutionError
+from efficientfuse.workloads.inputs import make_inputs
+from tests.helpers import w1_spec
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch") is not None, "Execution buffer tests require optional PyTorch")
+@unittest.skipUnless(
+    importlib.util.find_spec("torch") is not None, "Execution buffer tests require optional PyTorch"
+)
 class BufferTests(unittest.TestCase):
     def setUp(self):
         self.inputs = make_inputs(w1_spec(3, 4))
@@ -29,7 +31,10 @@ class BufferTests(unittest.TestCase):
             self.assertNotEqual(target.data_ptr(), self.inputs[name].data_ptr())
             torch.testing.assert_close(target, changed[name])
             self.assertFalse(target.is_inference())
-        self.assertEqual(buffers.nbytes, sum(value.numel() * value.element_size() for value in self.inputs.values()))
+        self.assertEqual(
+            buffers.nbytes,
+            sum(value.numel() * value.element_size() for value in self.inputs.values()),
+        )
         buffers.close()
         self.assertEqual(buffers.values, ())
 
@@ -50,7 +55,9 @@ class BufferTests(unittest.TestCase):
     def test_autocast_and_inference_input_rejected(self):
         import torch
 
-        with torch.autocast("cpu", dtype=torch.bfloat16), self.assertRaisesRegex(ValueError, "Autocast"):
+        with torch.autocast("cpu", dtype=torch.bfloat16), self.assertRaisesRegex(
+            ValueError, "Autocast"
+        ):
             self.contract.validate(self.inputs)
         with torch.inference_mode():
             inference_x = self.inputs["x"].clone()
@@ -67,7 +74,7 @@ class OnChangeRefreshTests(unittest.TestCase):
 
     def setUp(self):
         import torch
-        from greenfuse.execution.buffers import InputContract, StaticBuffers
+        from efficientfuse.execution.buffers import InputContract, StaticBuffers
 
         self.torch = torch
         self.inputs = {"x": torch.ones(4), "y": torch.zeros(4)}

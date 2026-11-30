@@ -1,82 +1,102 @@
-"""CPU checks for W2-W4: capture, four partitions, fan-out exports, uncompiled equivalence."""
+"""CPU checks for the workload catalog: capture, every grouping, fan-out exports, compilation."""
 
 import importlib.util
+import os
 import unittest
 
-from greenfuse.graph.capture import capture_graph
-from greenfuse.partition.build import build_partition
-from greenfuse.partition.enumerate import enumerate_partitions, select_partitions
-from greenfuse.workloads.inputs import make_inputs
-from greenfuse.workloads.registry import get_workload, get_workload_spec
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.partition.build import build_partition
+from efficientfuse.partition.enumerate import enumerate_partitions, select_partitions
+from efficientfuse.workloads.inputs import make_inputs
+from efficientfuse.workloads.registry import (
+    get_workload,
+    get_workload_spec,
+    group_of,
+    workload_names,
+)
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch") is not None, "CPU graph tests require optional PyTorch")
-class NewWorkloadTests(unittest.TestCase):
-    KINDS = {"w2": ["matmul", "add", "gelu"], "w3": ["add", "layer_norm", "gelu"], "w4": ["add", "mean", "sub"],
-             "w5": ["add", "gelu", "softmax"], "w6": ["add", "layer_norm", "matmul", "add", "gelu"]}
+def captured(name, case="8x16"):
+    inputs = make_inputs(get_workload_spec(name, case))
+    workload = get_workload(name, case)
+    return capture_graph(workload, inputs), workload, inputs
 
-    def test_capture_and_all_partitions_match_eager(self):
-        import torch
 
+@unittest.skipUnless(importlib.util.find_spec("torch") is not None, "Requires optional PyTorch")
+class CatalogTests(unittest.TestCase):
+    KINDS = {
+        "w2": ["matmul", "add", "gelu"],
+        "w3": ["add", "layer_norm", "gelu"],
+        "w4": ["add", "mean", "sub"],
+        "w5": ["add", "gelu", "softmax"],
+        "w6": ["add", "layer_norm", "matmul", "add", "gelu"],
+    }
+
+    def test_baseline_operations(self):
         for name, kinds in self.KINDS.items():
             with self.subTest(workload=name):
-                workload = get_workload(name, n=16)
-                captured = capture_graph(workload)
-                self.assertEqual([op.kind for op in captured.description.operations], kinds)
-                partitions = enumerate_partitions(captured.description)
-                self.assertEqual(len(partitions), 2 ** (len(kinds) - 1))
-                for seed in (0, 1):
-                    inputs = make_inputs(get_workload_spec(name, m=8, n=16, seed=seed))
-                    expected = workload(**inputs)
-                    if name != "w5":  # softmax outputs are always positive
-                        self.assertTrue((expected < 0).any() and (expected > 0).any())
-                    for partition in partitions:
-                        actual = build_partition(captured, partition).run(inputs)
-                        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+                graph = captured(name)[0].description
+                compute = [op.kind for op in graph.operations if op.kind != "getitem"]
+                self.assertEqual(compute, kinds)
+                self.assertEqual(len(graph.stages), len(kinds))
+
+    def test_catalog_passes_the_cpu_check(self):
+        """Baselines always; real-world models only with EFFICIENTFUSE_CHECK_ALL=1 (downloads)."""
+        from efficientfuse.pipeline import check
+
+        names = workload_names()
+        if os.environ.get("EFFICIENTFUSE_CHECK_ALL") != "1":
+            names = [n for n in names if group_of(n) == "baselines"]
+        for name in names:
+            with self.subTest(workload=name):
+                self.assertGreaterEqual(check(name, log=lambda _: None), 1)
 
     def test_fan_out_group_exports_reused_value(self):
-        captured = capture_graph(get_workload("w4"))
-        partitions = enumerate_partitions(captured.description)
-        first_pair, = select_partitions(partitions, ["first_pair"])
-        first, second = build_partition(captured, first_pair).groups
+        graph = captured("w4")[0]
+        partitions = enumerate_partitions(graph.description)
+        (first_pair,) = select_partitions(partitions, ["first_pair"])
+        first, second = build_partition(graph, first_pair).groups
         self.assertEqual(first.bindings.output_ids, ("op_0", "op_1"))
         self.assertEqual(second.bindings.input_ids, ("op_0", "op_1"))
-        separate, = select_partitions(partitions, ["separate"])
-        self.assertEqual([g.bindings.output_ids for g in build_partition(captured, separate).groups],
-                         [("op_0",), ("op_1",), ("op_2",)])
-
-    def test_w3_requires_row_width(self):
-        for name in ("w3", "w6"):
-            with self.assertRaises(ValueError):
-                get_workload(name)
+        (separate,) = select_partitions(partitions, ["separate"])
+        self.assertEqual(
+            [g.bindings.output_ids for g in build_partition(graph, separate).groups],
+            [("op_0",), ("op_1",), ("op_2",)],
+        )
 
     def test_fuse_epilogue_uses_triton_only_for_gemm_plus_epilogue_groups(self):
-        from greenfuse.compiler.inductor import CompilerConfig
-        from greenfuse.naming import grouping_name
+        from efficientfuse.compiler.inductor import CompilerConfig
+        from efficientfuse.naming import grouping_name
 
-        captured = capture_graph(get_workload("w6", n=16))
-        kinds = [op.kind for op in captured.description.operations]
+        graph = captured("w6")[0]
+        names = [stage.name for stage in graph.description.stages]
         config = CompilerConfig(gemm_backend="fuse_epilogue")
         base = {"triton.cudagraphs": False}
-        by_name = {grouping_name(p, kinds): p for p in enumerate_partitions(captured.description)}
-        groups = build_partition(captured, by_name["add+ln_mm_add+gelu"]).groups
-        self.assertEqual([config.group_options(base, g.module).get("max_autotune_gemm_backends") for g in groups],
-                         [None, None, None])  # GEMM alone keeps cuBLAS
-        groups = build_partition(captured, by_name["add+ln_mm+add+gelu"]).groups
-        self.assertEqual([config.group_options(base, g.module).get("max_autotune_gemm_backends") for g in groups],
-                         [None, "TRITON"])  # fused epilogue needs a Triton GEMM
-        self.assertEqual(CompilerConfig().group_options(base, groups[1].module), base)
+        by_name = {grouping_name(p.cuts, names): p for p in enumerate_partitions(graph.description)}
+
+        def backends(grouping):
+            groups = build_partition(graph, by_name[grouping]).groups
+            return [
+                config.group_options(base, g.module).get("max_autotune_gemm_backends")
+                for g in groups
+            ]
+
+        # A GEMM alone keeps cuBLAS; a GEMM fused with its epilogue needs a Triton GEMM.
+        self.assertEqual(backends("[add+layer_norm][matmul][add#2+gelu]"), [None, None, None])
+        self.assertEqual(backends("[add+layer_norm][matmul+add#2+gelu]"), [None, "TRITON"])
 
     def test_compiled_fan_out_partitions_on_cpu(self):
         import torch
-        from greenfuse.compiler.inductor import compile_partition
 
-        captured = capture_graph(get_workload("w4"))
-        inputs = make_inputs(get_workload_spec("w4", m=8, n=16))
-        expected = get_workload("w4")(**inputs)
-        for partition in enumerate_partitions(captured.description):
+        from efficientfuse.compiler.inductor import compile_partition
+
+        graph, workload, inputs = captured("w4")
+        expected = workload(**inputs)
+        for partition in enumerate_partitions(graph.description):
             with self.subTest(partition=partition.id):
-                compiled = compile_partition(build_partition(captured, partition), inputs, allow_cpu=True)
+                compiled = compile_partition(
+                    build_partition(graph, partition), inputs, allow_cpu=True
+                )
                 with torch.inference_mode():
                     output, _ = compiled.evaluate(tuple(inputs[k] for k in ("x", "bias")))
                 torch.testing.assert_close(output, expected, rtol=1e-5, atol=1e-5)
