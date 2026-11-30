@@ -28,6 +28,6 @@ Best @ X% = the lowest-energy grouping whose runtime is within X% of the fastest
 - `summary.csv`: every candidate of every shape (final pass). Columns: runtime (µs) and GPU energy (mJ) medians with min/max over rounds; `power_W` = energy ÷ runtime (average power); `*_vs_full` = ratio to full fusion in the same execution mode (below 1 is better); `edp` = energy × runtime; `kernels` = kernel launches per call; `best_at_*` marks the chosen grouping.
 - `selections.csv`: the chosen grouping at each allowance, with its slowdown and energy change.
 - `<workload>/<shape>/`: the same tables for one shape (both passes), `runtime_vs_energy.png`, and `raw/` planner evidence.
-- `archive/`: earlier per-person runs (v1–v7), kept for reference.
+- `../archive/results/`: earlier per-person runs (v1–v7), kept for reference.
 
 Measured on: NVIDIA A40, torch 2.15.0+cu132.

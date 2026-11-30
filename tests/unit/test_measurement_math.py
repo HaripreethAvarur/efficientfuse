@@ -5,10 +5,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from greenfuse.measurement.energy import NvmlEnergyMeter, energy_per_execution, measure_energy, physical_uuid
-from greenfuse.measurement.runner import MeasurementConfig, trial_schedule
-from greenfuse.measurement.timing import calibrate_iterations, measure_timing
-from greenfuse.results import Trial
+from efficientfuse.measurement.energy import (
+    NvmlEnergyMeter,
+    energy_per_execution,
+    measure_energy,
+    physical_uuid,
+)
+from efficientfuse.measurement.runner import MeasurementConfig, trial_schedule
+from efficientfuse.measurement.timing import calibrate_iterations, measure_timing
+from efficientfuse.records import Trial
 
 
 class FakeMeter:
@@ -40,9 +45,11 @@ class MeasurementMathTests(unittest.TestCase):
         executor = Mock()
         executor.run.side_effect = lambda inputs: events.append("run")
         values = iter((10.0, 13.0))
+
         def clock():
             events.append("clock")
             return next(values)
+
         trial = measure_timing(executor, {}, 3, sync=lambda: events.append("sync"), clock=clock)
         self.assertEqual(events, ["sync", "clock", "run", "run", "run", "sync", "clock"])
         self.assertEqual(trial.completed_iterations, 3)
@@ -66,13 +73,22 @@ class MeasurementMathTests(unittest.TestCase):
 
     def test_counter_units_and_invalid_counters(self):
         self.assertEqual(energy_per_execution(1000, 7000, 3), 2.0)
-        for first, last, n in ((7, 7, 1), (7, 6, 1), (-1, 8, 1), (1, 8, 0), (True, 8, 1), (1, 1.5, 1)):
+        for first, last, n in (
+            (7, 7, 1),
+            (7, 6, 1),
+            (-1, 8, 1),
+            (1, 8, 0),
+            (True, 8, 1),
+            (1, 1.5, 1),
+        ):
             with self.subTest(values=(first, last, n)), self.assertRaises(ValueError):
                 energy_per_execution(first, last, n)
 
     def test_energy_has_separate_window_and_raw_readings(self):
         readings = iter((10.0, 10.1, 13.0, 13.1))
-        trial = measure_energy(Mock(), {}, 3, FakeMeter(), sync=lambda: None, clock=lambda: next(readings))
+        trial = measure_energy(
+            Mock(), {}, 3, FakeMeter(), sync=lambda: None, clock=lambda: next(readings)
+        )
         self.assertEqual(trial.status, "ok")
         self.assertEqual(trial.energy_joules_per_execution, 2.0)
         self.assertIsNone(trial.seconds_per_execution)
@@ -81,13 +97,17 @@ class MeasurementMathTests(unittest.TestCase):
 
     def test_missing_or_unqualified_energy_is_never_zero(self):
         executor = Mock()
-        trial = measure_energy(executor, {}, 3, FakeMeter(qualification="not exclusive"), sync=lambda: None)
+        trial = measure_energy(
+            executor, {}, 3, FakeMeter(qualification="not exclusive"), sync=lambda: None
+        )
         self.assertEqual(trial.status, "unavailable")
         self.assertIsNone(trial.energy_joules_per_execution)
         executor.run.assert_not_called()
 
     def test_counter_failure_preserves_completed_work_but_no_energy(self):
-        trial = measure_energy(Mock(), {}, 3, FakeMeter((1000, RuntimeError("counter failed"))), sync=lambda: None)
+        trial = measure_energy(
+            Mock(), {}, 3, FakeMeter((1000, RuntimeError("counter failed"))), sync=lambda: None
+        )
         self.assertEqual(trial.completed_iterations, 3)
         self.assertEqual(trial.energy_start_mj, 1000)
         self.assertIsNone(trial.energy_joules_per_execution)
@@ -109,8 +129,16 @@ class MeasurementMathTests(unittest.TestCase):
 
     def test_calibration_and_cap_failure(self):
         def synthetic_measure(executor, inputs, n):
-            return Trial("timing", n, status="ok", submitted_iterations=n, completed_iterations=n,
-                         elapsed_seconds=n * 0.01, seconds_per_execution=0.01)
+            return Trial(
+                "timing",
+                n,
+                status="ok",
+                submitted_iterations=n,
+                completed_iterations=n,
+                elapsed_seconds=n * 0.01,
+                seconds_per_execution=0.01,
+            )
+
         result = calibrate_iterations(None, {}, 3, measure=synthetic_measure)
         self.assertEqual(result["status"], "ready")
         self.assertGreaterEqual(result["pilots"][-1]["elapsed_seconds"], 3.75)
@@ -129,16 +157,25 @@ class MeasurementMathTests(unittest.TestCase):
         self.assertNotEqual([s[3] for s in schedule[:8]], ids)
 
     def test_config_rejects_short_gpu_windows_and_bad_numbers(self):
-        for options in ({"window_seconds": 0.1}, {"rounds": True}, {"window_seconds": float("nan")}, {"rtol": -1}):
+        for options in (
+            {"window_seconds": 0.1},
+            {"rounds": True},
+            {"window_seconds": float("nan")},
+            {"rtol": -1},
+        ):
             with self.assertRaises(ValueError):
                 MeasurementConfig(**options)
-        self.assertEqual(MeasurementConfig(window_seconds=0.01, allow_cpu=True).window_seconds, 0.01)
+        self.assertEqual(
+            MeasurementConfig(window_seconds=0.01, allow_cpu=True).window_seconds, 0.01
+        )
 
 
 class FakeNvml:
     """TEST ONLY: UUID mapping and unsupported-capability behavior."""
+
     class NVMLError_NotSupported(Exception):
         pass
+
     gpu_uuid = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     nvmlInit = Mock()
     nvmlShutdown = Mock()
@@ -181,9 +218,18 @@ class NvmlMappingTests(unittest.TestCase):
             meter.connect(nvml, nvml.gpu_uuid)
         meter.close()
         meter.available = True
-        self.assertIsNone(meter.qualification_reason({"compute_pids": [os.getpid()], "graphics_pids": []}))
-        self.assertIn("Concurrent", meter.qualification_reason({"compute_pids": [os.getpid() + 99999], "graphics_pids": []}))
-        self.assertIn("Cannot check", meter.qualification_reason({"compute_pids": None, "graphics_pids": []}))
+        self.assertIsNone(
+            meter.qualification_reason({"compute_pids": [os.getpid()], "graphics_pids": []})
+        )
+        self.assertIn(
+            "Concurrent",
+            meter.qualification_reason(
+                {"compute_pids": [os.getpid() + 99999], "graphics_pids": []}
+            ),
+        )
+        self.assertIn(
+            "Cannot check", meter.qualification_reason({"compute_pids": None, "graphics_pids": []})
+        )
 
 
 if __name__ == "__main__":

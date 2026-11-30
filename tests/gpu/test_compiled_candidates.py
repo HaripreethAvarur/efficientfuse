@@ -3,12 +3,12 @@ from pathlib import Path
 import unittest
 
 from tests.gpu import GPU_SKIP_REASON, gpu_tests_enabled
-from greenfuse.execution.prepare import prepare_execution
-from greenfuse.graph.capture import capture_graph
-from greenfuse.partition.build import build_partition
-from greenfuse.partition.enumerate import enumerate_partitions
+from efficientfuse.execution.prepare import prepare_execution
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.partition.build import build_partition
+from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
-from greenfuse.workloads.inputs import make_inputs
+from efficientfuse.workloads.inputs import make_inputs
 from tests.helpers import w1_spec
 
 
@@ -23,13 +23,24 @@ class CompiledGpuTests(unittest.TestCase):
             for spec in enumerate_partitions(captured.description):
                 with self.subTest(partition=spec.id):
                     prepared = prepare_execution(
-                        build_partition(captured, spec), inputs, reference=workload_w1,
+                        build_partition(captured, spec),
+                        inputs,
+                        reference=workload_w1,
                         trace_path=Path(root) / f"{spec.id}.json",
                     )
-                    self.assertIn(prepared.record.status, ("ready", "correct_profile_unverified"), prepared.record.reason)
+                    self.assertIn(
+                        prepared.record.status,
+                        ("ready", "correct_profile_unverified"),
+                        prepared.record.reason,
+                    )
                     try:
                         changed = {name: value + 1 for name, value in inputs.items()}
-                        torch.testing.assert_close(prepared.executor.run(changed), workload_w1(**changed), rtol=1e-5, atol=1e-6)
+                        torch.testing.assert_close(
+                            prepared.executor.run(changed),
+                            workload_w1(**changed),
+                            rtol=1e-5,
+                            atol=1e-6,
+                        )
                         evidence = prepared.record.profiling
                         self.assertNotEqual(evidence["replay_check"], "failed", evidence)
                         if evidence["status"] == "observed":
@@ -51,7 +62,9 @@ class CompiledGpuTests(unittest.TestCase):
         try:
             with self.assertRaises(ValueError):
                 prepared.executor.run({**inputs, "x": inputs["x"].double()})
-            with torch.cuda.stream(torch.cuda.Stream()), self.assertRaisesRegex(ValueError, "stream"):
+            with torch.cuda.stream(torch.cuda.Stream()), self.assertRaisesRegex(
+                ValueError, "stream"
+            ):
                 prepared.executor.run(inputs)
         finally:
             prepared.close()

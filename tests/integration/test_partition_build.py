@@ -2,15 +2,17 @@ import importlib.util
 import json
 import unittest
 
-from greenfuse.graph.capture import capture_graph
-from greenfuse.partition.build import build_partition
-from greenfuse.partition.enumerate import enumerate_partitions
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.partition.build import build_partition
+from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
-from greenfuse.workloads.inputs import make_inputs
+from efficientfuse.workloads.inputs import make_inputs
 from tests.helpers import w1_spec
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch") is not None, "CPU graph tests require optional PyTorch")
+@unittest.skipUnless(
+    importlib.util.find_spec("torch") is not None, "CPU graph tests require optional PyTorch"
+)
 class PartitionBuildTests(unittest.TestCase):
     def test_residual_binding_and_changed_input_values(self):
         import torch
@@ -51,7 +53,9 @@ class PartitionBuildTests(unittest.TestCase):
         inputs = {"x": torch.randn(2, 4), "bias": torch.randn(4)}
         captured = capture_graph(kwargs)
         for plan in enumerate_partitions(captured.description):
-            torch.testing.assert_close(build_partition(captured, plan).run(inputs), kwargs(**inputs))
+            torch.testing.assert_close(
+                build_partition(captured, plan).run(inputs), kwargs(**inputs)
+            )
 
     def test_reject_foreign_partition_and_stale_capture(self):
         captured = capture_graph(workload_w1)
@@ -59,7 +63,9 @@ class PartitionBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different graph"):
             build_partition(captured, enumerate_partitions(other.description)[0])
         plan = enumerate_partitions(captured.description)[0]
-        node = next(node for node in captured.module.graph.nodes if node.name == captured.node_names["op_0"])
+        node = next(
+            node for node in captured.module.graph.nodes if node.name == captured.node_names["op_0"]
+        )
         node.args = (node.args[0], 2)
         with self.assertRaisesRegex(ValueError, "changed"):
             build_partition(captured, plan)

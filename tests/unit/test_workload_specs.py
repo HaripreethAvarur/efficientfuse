@@ -1,15 +1,18 @@
 import json
 import unittest
 
-from greenfuse.workloads.registry import get_workload, get_workload_spec
-from greenfuse.workloads.specs import TensorSpec, WorkloadSpec
+from efficientfuse.workloads.registry import get_workload, get_workload_spec
+from efficientfuse.workloads.specs import TensorSpec, WorkloadSpec
 from tests.helpers import w1_spec
 
 
 class WorkloadSpecTests(unittest.TestCase):
     def test_w1_defaults_and_identity(self):
         spec = w1_spec()
-        self.assertEqual([(item.name, item.shape) for item in spec.inputs], [("x", (32, 256)), ("bias", (256,)), ("residual", (32, 256))])
+        self.assertEqual(
+            [(item.name, item.shape) for item in spec.inputs],
+            [("x", (32, 256)), ("bias", (256,)), ("residual", (32, 256))],
+        )
         self.assertEqual(json.loads(json.dumps(spec.to_dict())), spec.to_dict())
         self.assertEqual(spec.fingerprint, w1_spec().fingerprint)
         self.assertNotEqual(spec.fingerprint, w1_spec(seed=1).fingerprint)

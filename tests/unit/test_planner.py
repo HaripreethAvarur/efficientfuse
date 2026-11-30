@@ -1,10 +1,10 @@
 import copy
 import unittest
 
-from greenfuse.partition.enumerate import enumerate_partitions
-from greenfuse.planner.candidates import combine_candidates
-from greenfuse.planner.select import select_report, validate_repeat
-from greenfuse.results import fingerprint
+from efficientfuse.partition.enumerate import enumerate_partitions
+from efficientfuse.planner.candidates import combine_candidates
+from efficientfuse.planner.select import select_report, validate_repeat
+from efficientfuse.records import fingerprint
 from tests.unit.planner_fixtures import make_failed_candidate, synthetic_report
 from tests.unit.test_partition_enumeration import chain
 
@@ -38,17 +38,29 @@ class PlannerTests(unittest.TestCase):
             prep["profiling"]["kernel_launches_per_invocation"] = None
         self.assertEqual(select_report(report)["status"], "selected")  # unknown, not invented
         report = synthetic_report()
-        report["candidates"]["p00_graph"]["preparations"][-1]["profiling"]["kernel_launches_per_invocation"] = 1
-        self.assertEqual(select_report(report)["status"], "selected")  # replay counts are lower bounds
+        report["candidates"]["p00_graph"]["preparations"][-1]["profiling"][
+            "kernel_launches_per_invocation"
+        ] = 1
+        self.assertEqual(
+            select_report(report)["status"], "selected"
+        )  # replay counts are lower bounds
         report = synthetic_report()
-        report["candidates"]["p00_launch"]["preparations"][-1]["profiling"]["kernel_launches_per_invocation"] = 5
+        report["candidates"]["p00_launch"]["preparations"][-1]["profiling"][
+            "kernel_launches_per_invocation"
+        ] = 5
         self.assertEqual(select_report(report)["status"], "invalid")
         report = synthetic_report()
-        report["candidates"]["p00_launch"]["preparations"][-1]["profiling"]["replay_check"] = "unavailable"
+        report["candidates"]["p00_launch"]["preparations"][-1]["profiling"][
+            "replay_check"
+        ] = "unavailable"
         self.assertEqual(select_report(report)["status"], "invalid")
 
     def test_tie_break_runtime_then_stable_id(self):
-        costs = {name: (100, 40) for name in synthetic_report()["requested_ids"] if name != "eager_launch"}
+        costs = {
+            name: (100, 40)
+            for name in synthetic_report()["requested_ids"]
+            if name != "eager_launch"
+        }
         result = select_report(synthetic_report(costs=costs))
         self.assertEqual(result["selected_id"], "p00_graph")
         costs["p00_launch"] = (99, 40)
@@ -57,9 +69,15 @@ class PlannerTests(unittest.TestCase):
     def test_missing_energy_blocks_entire_comparison(self):
         report = synthetic_report()
         trial = report["candidates"]["p10_launch"]["trials"][-1]
-        trial.update(status="unavailable", reason="SYNTHETIC missing energy", energy_joules_per_execution=None)
+        trial.update(
+            status="unavailable",
+            reason="SYNTHETIC missing energy",
+            energy_joules_per_execution=None,
+        )
         self.assertEqual(select_report(report)["status"], "incomplete")
-        self.assertIsNone(select_report(report, exclusion_policy="preparation_failures")["selected_id"])
+        self.assertIsNone(
+            select_report(report, exclusion_policy="preparation_failures")["selected_id"]
+        )
 
     def test_incomplete_and_cpu_reports_never_select_energy_winner(self):
         report = synthetic_report()
@@ -72,28 +90,36 @@ class PlannerTests(unittest.TestCase):
         report = synthetic_report()
         make_failed_candidate(report, "p11_graph")
         self.assertEqual(select_report(report)["status"], "incomplete")
-        self.assertEqual(select_report(report, exclusion_policy="preparation_failures")["status"], "invalid")
+        self.assertEqual(
+            select_report(report, exclusion_policy="preparation_failures")["status"], "invalid"
+        )
         report = synthetic_report(exclusion_policy="preparation_failures")
         make_failed_candidate(report, "p11_graph")
         result = select_report(report)
         self.assertEqual(result["status"], "selected", result)
         self.assertIn("p11_graph", result["exclusions"])
         report["candidates"]["p11_graph"]["preparations"][0]["failure_stage"] = "profiling"
-        self.assertEqual(select_report(report, exclusion_policy="preparation_failures")["status"], "incomplete")
+        self.assertEqual(
+            select_report(report, exclusion_policy="preparation_failures")["status"], "incomplete"
+        )
 
     def test_all_excluded_has_no_winner(self):
         report = synthetic_report(exclusion_policy="preparation_failures")
         for name in report["requested_ids"]:
             if name != "eager_launch":
                 make_failed_candidate(report, name)
-        self.assertEqual(select_report(report, exclusion_policy="preparation_failures")["status"], "empty")
+        self.assertEqual(
+            select_report(report, exclusion_policy="preparation_failures")["status"], "empty"
+        )
 
     def test_nan_nonpositive_mixed_graph_and_wrong_compiler_rejected(self):
         for mutation in (
             lambda e: e["trials"][0].update(seconds_per_execution=float("nan")),
             lambda e: e["trials"][0].update(seconds_per_execution=0),
             lambda e: e["preparations"][0].update(graph_fingerprint="another-graph"),
-            lambda e: e["preparations"][0]["compilation"]["options"].update({"triton.cudagraphs": True}),
+            lambda e: e["preparations"][0]["compilation"]["options"].update(
+                {"triton.cudagraphs": True}
+            ),
             lambda e: e["preparations"][0]["buffers"]["tensors"][0].update(shape=[1, 2]),
         ):
             report = synthetic_report()
@@ -117,10 +143,15 @@ class PlannerTests(unittest.TestCase):
         reused["run_id"] = "new-id-same-windows"
         self.assertIn("overlap", validate_repeat(initial, reused)["reason"])
         costs = {name: (100, 40) for name in initial["requested_ids"] if name != "eager_launch"}
-        self.assertEqual(validate_repeat(initial, synthetic_report(fresh=True, costs=costs))["status"], "inconclusive")
+        self.assertEqual(
+            validate_repeat(initial, synthetic_report(fresh=True, costs=costs))["status"],
+            "inconclusive",
+        )
 
     def test_changed_environment_cannot_validate(self):
         initial, fresh = synthetic_report(), synthetic_report(fresh=True)
         fresh["environment"]["versions"]["torch"] = "different software"
-        fresh["comparison_fingerprint"] = fingerprint({k: fresh[k] for k in ("metadata", "config", "environment", "energy_identity")})
+        fresh["comparison_fingerprint"] = fingerprint(
+            {k: fresh[k] for k in ("metadata", "config", "environment", "energy_identity")}
+        )
         self.assertEqual(validate_repeat(initial, fresh)["status"], "inconclusive")

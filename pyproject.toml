@@ -3,21 +3,21 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "greenfuse"
-version = "0.1.0"
-description = "Operation partitioning experiments for GPU energy research"
+name = "efficientfuse"
+version = "0.2.0"
+description = "Measure which grouping of fused GPU operations uses the least energy"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 torch = ["torch>=2.5,<3"]
-test = ["pytest>=8"]
 measurement = ["nvidia-ml-py>=12,<14"]
 analysis = ["matplotlib>=3.8,<4"]
-config = ["PyYAML>=6,<7"]
+test = ["pytest>=8"]
 
 [project.scripts]
-greenfuse = "greenfuse.cli:main"
+efficientfuse = "efficientfuse.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -26,3 +26,6 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 
+[tool.black]
+line-length = 100
+target-version = ["py310"]

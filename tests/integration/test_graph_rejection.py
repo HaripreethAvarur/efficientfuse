@@ -1,11 +1,13 @@
 import importlib.util
 import unittest
 
-from greenfuse.graph.capture import capture_graph
-from greenfuse.graph.validate import UnsupportedGraphError
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.graph.validate import UnsupportedGraphError
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch") is not None, "CPU graph tests require optional PyTorch")
+@unittest.skipUnless(
+    importlib.util.find_spec("torch") is not None, "CPU graph tests require optional PyTorch"
+)
 class GraphRejectionTests(unittest.TestCase):
     def test_reject_unsupported_operator_and_aliasing(self):
         for fn in [lambda x: x * 2, lambda x: x.view(-1), lambda x: x]:
@@ -41,7 +43,13 @@ class GraphRejectionTests(unittest.TestCase):
         def out_variant(x, bias):
             return torch.add(x, bias, out=x)
 
-        for fn in [lambda x: x.relu_(), lambda x: x.add_(1), lambda x: functional.relu(x, inplace=True), lambda x: functional.relu(x, True), out_variant]:
+        for fn in [
+            lambda x: x.relu_(),
+            lambda x: x.add_(1),
+            lambda x: functional.relu(x, inplace=True),
+            lambda x: functional.relu(x, True),
+            out_variant,
+        ]:
             with self.assertRaises(UnsupportedGraphError):
                 capture_graph(fn)
 
@@ -56,7 +64,12 @@ class GraphRejectionTests(unittest.TestCase):
             def forward(self, x):
                 return x + self.bias
 
-        for fn in [lambda x: (torch.relu(x),), lambda x: {"y": torch.relu(x)}, Stateful(), torch.nn.ReLU()]:
+        for fn in [
+            lambda x: (torch.relu(x),),
+            lambda x: {"y": torch.relu(x)},
+            Stateful(),
+            torch.nn.ReLU(),
+        ]:
             # Root nn.ReLU traces to functional.relu and is supported; a leaf
             # module call inside Sequential is the unsupported case.
             if isinstance(fn, torch.nn.ReLU):

@@ -1,70 +1,86 @@
-# efficientfuse (GreenFuse)
+# EfficientFuse
 
-**Question:** when PyTorch compiles a chain of GPU operations, is fusing everything into one kernel always the most energy-efficient choice, or can a partial grouping use less GPU energy?
+When PyTorch compiles a chain of GPU operations, is fusing everything into one kernel always the most energy-efficient choice, or can a partial grouping use less GPU energy?
 
-For each workload and shape, GreenFuse measures **every grouping** of the operations (full fusion, every partial grouping, fully separate), each in **ordinary launch** and **CUDA Graph replay** mode, plus eager PyTorch. Then it picks the **lowest-energy grouping whose runtime is within 5%, 10%, and 15% of the fastest**. Energy is the main metric; runtime, average power, energy-delay product, and kernel count are reported next to it. The 5% winner is checked by a second, fresh run.
+For each workload and shape, EfficientFuse measures **every grouping** of the operations (full fusion, every partial grouping, fully separate), each in **ordinary launch** and **CUDA Graph replay** mode, plus eager PyTorch. It then picks the **lowest-energy grouping whose runtime is within 5%, 10%, and 15% of the fastest**. Energy is the main metric; runtime, average power, energy-delay product, and kernel count are reported alongside. The 5% winner is confirmed by a second, independent measurement run.
 
-**Results:** [results/README.md](results/README.md). **History and findings:** [PROJECT_VERSION_LOG.md](PROJECT_VERSION_LOG.md).
+- **Results:** [results/README.md](results/README.md)
+- **Project history and findings:** [docs/VERSION_LOG.md](docs/VERSION_LOG.md)
 
-## Setup (once)
+## Setup
 
-Needs a whole NVIDIA GPU (we use A40s on Great Lakes) and gcc ≥ 9.
+Requires a whole NVIDIA GPU (we use A40s on Great Lakes) and gcc ≥ 9.
 
 ```bash
 git clone https://github.com/HaripreethAvarur/efficientfuse.git && cd efficientfuse
 conda create -n env_scalable python=3.11 -y && conda activate env_scalable
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
-pip install -e ".[measurement,analysis,config,test]"
-python main.py check          # CPU only: every workload builds and every grouping matches eager PyTorch
+pip install -e ".[measurement,analysis,test]"
+python main.py check        # CPU only: every workload builds and every grouping matches eager PyTorch
 ```
 
-Everyone should use the same PyTorch version, so numbers can be compared across workloads.
+Use the same PyTorch version as the rest of the team so results stay comparable.
 
-## Run
+## Usage
 
-```bash
-python main.py list                        # workloads, default shapes, which are done
-sbatch run.sh w4                           # measure w4 on a GPU node (activate your env first)
-sbatch run.sh w4 --shapes 8192x8192        # chosen shapes
-sbatch run.sh all                          # every workload (several hours)
-python main.py summarize                   # rebuild results/ tables and plots from saved data (no GPU)
-```
+| Command | What it does |
+|---|---|
+| `python main.py list` | Workloads, default shapes, and which are already measured |
+| `python main.py check [w4 ...]` | Fast CPU check of one or all workloads |
+| `sbatch run.sh w4` | Measure `w4` on a GPU node and update `results/` (activate your env first) |
+| `sbatch run.sh w4 --shapes 8192x8192` | Same, at chosen shapes |
+| `sbatch run.sh all` | Every workload (several hours) |
+| `python main.py summarize` | Rebuild `results/` tables and plots from saved data (no GPU) |
+| `python main.py env` | Record the GPU, driver, and software environment |
 
-On a GPU node you already hold, `bash run.sh w4` or `python main.py w4` does the same thing. One shape with 9 candidates takes about 15–20 minutes; W6 has 33 candidates per shape and takes about an hour.
+`run.sh` is a thin Slurm wrapper around `python main.py run ...`; on a GPU node you already hold, run that command directly. A shape with 9 candidates takes about 15 minutes; W6 has 33 candidates per shape and takes about an hour. After `pip install -e .`, `efficientfuse <command>` works the same as `python main.py <command>`.
 
-Each run writes `results/<workload>/<shape>/` and refreshes the overview in `results/`. Commit `results/` with your change. If two people's `results/README.md` (or the other generated tables) conflict in a merge, accept either version and run `python main.py summarize`, which rebuilds them from everyone's raw data.
+Commit `results/` with your change. If the generated files in `results/` conflict in a merge, accept either side and run `python main.py summarize`, which rebuilds them from everyone's raw data.
 
-## What you get
+## Output
 
-| File | Contents |
+| Path | Contents |
 |---|---|
 | `results/README.md` | Every workload and shape: the winner at 5/10/15% and its energy relative to full fusion |
-| `results/energy_vs_full.png` | The same as a chart: below 1.0 means a split saves energy |
-| `results/summary.csv`, `selections.csv` | All candidates and all winners, every workload, in one table each |
+| `results/energy_vs_full.png` | The same as a chart; below 1.0 means a split saves energy |
+| `results/summary.csv`, `selections.csv` | All candidates and all winners across workloads |
 | `results/<workload>/<shape>/` | `summary.csv` (both passes), `selection.csv`, `runtime_vs_energy.png`, `raw/` evidence |
-| `runs/` (not in git) | Full planner output: kernel traces, logs (`runs/<workload>/<shape>/run.log`), decision cache |
+| `runs/` (not committed) | Full planner output: kernel traces, logs (`runs/<workload>/<shape>/run.log`), decision cache |
 
-## Add a workload
+## Adding a workload
 
-1. Copy a file in [src/greenfuse/workloads/catalog/](src/greenfuse/workloads/catalog/), e.g. `w4.py` → `w7.py`. The file name is the workload name.
-2. Write the function, its inputs as `(m, n) -> {name: shape}` (names must match the function's arguments), default `shapes`, and `why` you expect splitting might win.
-3. `python main.py check w7`. If it reports an unsupported operation, add the op to `targets` in [graph/capture.py](src/greenfuse/graph/capture.py) and `SUPPORTED_TARGETS` in [graph/validate.py](src/greenfuse/graph/validate.py).
-4. `sbatch run.sh w7`, then commit the catalog file and `results/`.
+1. Copy a file in [`src/efficientfuse/workloads/catalog/`](src/efficientfuse/workloads/catalog/), e.g. `w4.py` → `w7.py`. The file name is the workload name.
+2. Define the function, its inputs as `(m, n) -> {name: shape}` (keys must match the function's arguments), the default `shapes`, and `why` splitting might beat full fusion.
+3. Run `python main.py check w7`. If it reports an unsupported operation, add it to `targets` in [`graph/capture.py`](src/efficientfuse/graph/capture.py) and `SUPPORTED_TARGETS` in [`graph/validate.py`](src/efficientfuse/graph/validate.py).
+4. Run `sbatch run.sh w7`, then commit the catalog file and `results/`.
 
-Workloads must be a chain where each operation uses the previous one, though it may also reuse earlier results (fan-out). The planner tries every cut point, so a chain of k operations has 2^(k−1) groupings. The current limit is 256 (9 operations).
+A workload must be a chain in which each operation uses the previous result; it may also reuse earlier results (fan-out). Every cut point is tried, so a chain of k operations has 2^(k−1) groupings; the limit is 256 (9 operations).
 
-## Code map
+## Repository layout
 
 ```
-main.py                         the only entry point; run.sh wraps it for Slurm
-src/greenfuse/
-  workloads/catalog/            ONE FILE PER WORKLOAD
-  pipeline.py                   check / run / summarize: the fixed measurement policy lives here
-  report.py                     tables, 5/10/15% selection, plots (no GPU)
-  graph/, partition/            capture the op graph, enumerate every grouping
-  compiler/, execution/         TorchInductor per group; ordinary launch and CUDA Graph replay
-  measurement/                  runtime and NVML GPU-energy windows
-  planner/                      selection within the allowance, fresh validation, decision cache
-tests/                          python -m unittest discover -s tests   (GPU tests: GREENFUSE_RUN_GPU_TESTS=1)
-results/archive/, configs/archive/, scripts/archive/, docs/archive/   earlier runs and tools (v1–v7)
+main.py                     entry point (python main.py <command>)
+run.sh                      Slurm wrapper: sbatch run.sh <workloads>
+src/efficientfuse/
+  cli.py                    commands: list, check, run, summarize, env
+  pipeline.py               measurement policy; check, run, and summarize steps
+  report.py                 tables, 5/10/15% selection, plots (no GPU)
+  workloads/catalog/        one file per workload
+  graph/, partition/        capture the operation graph; enumerate every grouping
+  compiler/, execution/     TorchInductor per group; ordinary launch and CUDA Graph replay
+  measurement/              runtime and NVML GPU-energy windows
+  planner/                  selection, fresh validation, decision cache
+  config.py, records.py     run settings; measurement record schema
+tests/                      unit, integration, gpu
+results/                    committed results, rebuilt by the pipeline
+docs/VERSION_LOG.md         what changed in each version and why
+archive/                    earlier runs, configs, scripts, and docs (v1–v7)
+```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests                                   # CPU (needs gcc ≥ 9 loaded)
+EFFICIENTFUSE_RUN_GPU_TESTS=1 EFFICIENTFUSE_EXCLUSIVE_GPU=1 \
+  python -m unittest discover -s tests/gpu -t .                        # on a reserved GPU
 ```

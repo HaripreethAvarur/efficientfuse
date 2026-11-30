@@ -1,7 +1,7 @@
 """Shortcuts for tests that exercise the pipeline on workload W1."""
 
-from greenfuse.workloads.catalog.w1 import w1 as workload_w1  # noqa: F401
-from greenfuse.workloads.registry import get_workload_spec
+from efficientfuse.workloads.catalog.w1 import w1 as workload_w1  # noqa: F401
+from efficientfuse.workloads.registry import get_workload_spec
 
 
 def w1_spec(m=32, n=256, *, seed=0):

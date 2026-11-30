@@ -3,12 +3,12 @@ from pathlib import Path
 import unittest
 
 from tests.gpu import GPU_SKIP_REASON, gpu_tests_enabled
-from greenfuse.execution.prepare import prepare_execution
-from greenfuse.graph.capture import capture_graph
-from greenfuse.partition.build import build_partition
-from greenfuse.partition.enumerate import enumerate_partitions
+from efficientfuse.execution.prepare import prepare_execution
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.partition.build import build_partition
+from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
-from greenfuse.workloads.inputs import make_inputs
+from efficientfuse.workloads.inputs import make_inputs
 from tests.helpers import w1_spec
 
 
@@ -23,24 +23,37 @@ class GraphReplayGpuTests(unittest.TestCase):
             for spec in enumerate_partitions(captured.description):
                 with self.subTest(partition=spec.id):
                     prepared = prepare_execution(
-                        build_partition(captured, spec), inputs, mode="graph", reference=workload_w1,
+                        build_partition(captured, spec),
+                        inputs,
+                        mode="graph",
+                        reference=workload_w1,
                         trace_path=Path(root) / f"{spec.id}.json",
                     )
-                    self.assertIn(prepared.record.status, ("ready", "correct_profile_unverified"), prepared.record.reason)
+                    self.assertIn(
+                        prepared.record.status,
+                        ("ready", "correct_profile_unverified"),
+                        prepared.record.reason,
+                    )
                     executor = prepared.executor
                     try:
                         addresses = executor.buffers.addresses
                         borrowed = executor.run(inputs)
                         retained = borrowed.clone()
                         torch.cuda.synchronize()
-                        torch.testing.assert_close(retained, workload_w1(**inputs), rtol=1e-5, atol=1e-6)
+                        torch.testing.assert_close(
+                            retained, workload_w1(**inputs), rtol=1e-5, atol=1e-6
+                        )
                         changed = {**inputs, "residual": inputs["residual"] + 3}
                         updated = executor.run(changed)
                         torch.cuda.synchronize()
                         self.assertEqual(borrowed.data_ptr(), updated.data_ptr())
                         self.assertEqual(executor.buffers.addresses, addresses)
-                        torch.testing.assert_close(updated, workload_w1(**changed), rtol=1e-5, atol=1e-6)
-                        torch.testing.assert_close(retained, workload_w1(**inputs), rtol=1e-5, atol=1e-6)
+                        torch.testing.assert_close(
+                            updated, workload_w1(**changed), rtol=1e-5, atol=1e-6
+                        )
+                        torch.testing.assert_close(
+                            retained, workload_w1(**inputs), rtol=1e-5, atol=1e-6
+                        )
                         evidence = prepared.record.profiling
                         if evidence["replay_check"] == "passed":
                             self.assertGreater(evidence["graph_launch_api_events"], 0)

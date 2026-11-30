@@ -1,1 +1,1 @@
-"""GreenFuse test suite."""
+"""EfficientFuse test suite."""

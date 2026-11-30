@@ -1,9 +1,8 @@
-"""Real CPU reconstruction and CLI; no GPU-energy selection claims."""
+"""Real CPU executor reuse and the command-line interface; no GPU-energy selection claims."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,61 +10,61 @@ import sys
 import tempfile
 import unittest
 
-from greenfuse.cli import main
-from greenfuse.config import ExperimentConfig
-from greenfuse.planner.calibrate import create_context
-from greenfuse.planner.dispatch import ExecutorRegistry
-from tests.unit.planner_fixtures import synthetic_report
+from efficientfuse.cli import main
+from efficientfuse.config import ExperimentConfig
+from efficientfuse.planner.calibrate import create_context
+from efficientfuse.planner.dispatch import ExecutorRegistry
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "Requires optional PyTorch")
 class PlannerCpuTests(unittest.TestCase):
     def test_real_compilation_reused_in_process_with_new_values(self):
         import torch
-        config = ExperimentConfig(shapes=((3, 4),), device="cpu", modes=("launch",), window_seconds=0.01)
+
+        config = ExperimentConfig(
+            shapes=((3, 4),), device="cpu", modes=("launch",), window_seconds=0.01
+        )
         context = create_context(config, (3, 4))
         with tempfile.TemporaryDirectory() as root, ExecutorRegistry() as registry:
             calls = []
+
             def factory():
                 calls.append(True)
                 return context.prepare_candidate("p01_launch", root)
-            first, reused, _ = registry.acquire(context.key, factory, context_token="cpu", require_gpu=False)
+
+            first, reused, _ = registry.acquire(
+                context.key, factory, context_token="cpu", require_gpu=False
+            )
             self.assertFalse(reused)
-            second, reused, _ = registry.acquire(context.key, factory, context_token="cpu", require_gpu=False)
+            second, reused, _ = registry.acquire(
+                context.key, factory, context_token="cpu", require_gpu=False
+            )
             self.assertTrue(reused)
             self.assertIs(first.executor, second.executor)
             self.assertEqual(len(calls), 1)
             changed = {name: tensor + 1 for name, tensor in context.inputs.items()}
             torch.testing.assert_close(second.executor.run(changed), context.workload(**changed))
 
-    def test_inspect_and_midpoint_grid(self):
+    def test_check_command_and_typo_handling(self):
         with io.StringIO() as output, redirect_stdout(output):
-            code = main(["inspect", "--device", "cpu"])
-            evidence = json.loads(output.getvalue())
-        self.assertEqual(code, 0)
-        self.assertEqual(len(evidence[0]["candidates"]), 4)
+            self.assertEqual(main(["check", "w1"]), 0)
+            self.assertIn("w1: OK", output.getvalue())
+        with io.StringIO() as errors, redirect_stderr(errors):
+            self.assertEqual(main(["run", "w9"]), 2)
+            self.assertIn("Unknown workload 'w9'", errors.getvalue())
+            self.assertNotIn("Traceback", errors.getvalue())
 
 
 class OfflineCliTests(unittest.TestCase):
-    def test_select_runs_without_pytorch_import_and_reports_cpu_limitation(self):
-        report = synthetic_report()
-        report["scope"] = "cpu_development"
-        root = Path(__file__).resolve().parents[2]
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "cpu.json"
-            path.write_text(json.dumps(report))
-            result = subprocess.run([sys.executable, "-S", "-m", "greenfuse", "select", str(path)],
-                                    env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["status"], "runtime_only")
-
-    def test_unknown_config_is_reported_cleanly(self):
+    def test_summarize_without_measurements_writes_an_empty_index(self):
         with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "bad.json"
-            path.write_text('{"unknown_setting": 1}')
-            result = subprocess.run([sys.executable, "-S", "-m", "greenfuse", "inspect", "--config", str(path)],
-                                    env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")},
-                                    capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("Unknown configuration keys", result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
+            (Path(root) / "results").mkdir()
+            result = subprocess.run(
+                [sys.executable, "-m", "efficientfuse", "summarize"],
+                cwd=root,
+                env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("not run yet", (Path(root) / "results" / "README.md").read_text())

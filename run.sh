@@ -1,5 +1,5 @@
-#!/bin/bash -l
-#SBATCH --job-name=greenfuse
+#!/bin/bash
+#SBATCH --job-name=efficientfuse
 #SBATCH --account=cse598s004w26_class
 #SBATCH --partition=spgpu
 #SBATCH --gres=gpu:1
@@ -7,14 +7,23 @@
 #SBATCH --mem=32G
 #SBATCH --time=08:00:00
 #SBATCH --output=slurm-%j.out
-# Run GreenFuse on a whole GPU. Activate your Python environment first; the job inherits it.
+# Measure workloads on one whole GPU. Activate your Python environment first; the job inherits it.
 #   sbatch run.sh w4                     one workload, its default shapes
 #   sbatch run.sh w4 --shapes 4096x4096  chosen shapes
 #   sbatch run.sh all                    every workload (several hours)
 #   bash run.sh w4                       same, on a GPU node you already hold
+# Each run writes results/<workload>/<shape>/ and refreshes results/README.md.
+# Not a login shell (#!/bin/bash -l) on purpose: that would replace the activated Python.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
-module load gcc/13.2.0 2>/dev/null || true   # TorchInductor needs gcc >= 9 (Great Lakes default is 8.5)
+module load gcc/13.2.0 2>/dev/null || true # TorchInductor needs gcc >= 9 (Great Lakes default: 8.5)
 export CC=$(which gcc) CXX=$(which g++) PYTHONUNBUFFERED=1
+
+if ! python -c "import sys, torch; sys.exit(0 if torch.version.cuda else 1)" 2>/dev/null; then
+    echo "run.sh: $(which python) has no CUDA build of PyTorch." >&2
+    echo "Activate the efficientfuse environment (e.g. conda activate env_scalable), then resubmit." >&2
+    exit 1
+fi
+echo "python: $(which python)"
 nvidia-smi --query-gpu=name,uuid,power.limit --format=csv
-python main.py "$@"
+python main.py run "$@"

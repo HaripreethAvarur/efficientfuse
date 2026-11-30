@@ -2,10 +2,10 @@ import importlib.util
 import json
 import unittest
 
-from greenfuse.graph.capture import capture_graph
-from greenfuse.graph.ir import ValueRef
+from efficientfuse.graph.capture import capture_graph
+from efficientfuse.graph.ir import ValueRef
 from tests.helpers import workload_w1
-from greenfuse.workloads.inputs import make_inputs, validate_inputs
+from efficientfuse.workloads.inputs import make_inputs, validate_inputs
 from tests.helpers import w1_spec
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
