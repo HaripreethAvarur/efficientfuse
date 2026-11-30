@@ -39,8 +39,9 @@ class InputContract:
                 raise UnsupportedExecutionError(
                     "This experiment requires NVIDIA CUDA, not another accelerator backend"
                 )
-            if value.dtype != torch.float32 or not value.is_contiguous() or value.numel() == 0:
-                raise ValueError(f"{name}: expected nonempty contiguous float32")
+            allowed = (torch.float32, torch.bfloat16, torch.float16, torch.int64)
+            if value.dtype not in allowed or not value.is_contiguous() or value.numel() == 0:
+                raise ValueError(f"{name}: expected a nonempty contiguous {allowed} tensor")
             if value.requires_grad or value.is_inference() or value.storage_offset() != 0:
                 raise ValueError(f"{name}: require ordinary, zero-offset tensors without gradients")
             signatures.append(

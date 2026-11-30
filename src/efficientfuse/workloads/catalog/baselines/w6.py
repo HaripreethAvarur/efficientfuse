@@ -2,7 +2,7 @@
 
 import torch.nn.functional as F
 
-from efficientfuse.workloads.registry import Workload
+from efficientfuse.workloads.registry import Workload, matrix_cases
 
 
 def build(n):
@@ -15,8 +15,8 @@ def build(n):
 WORKLOAD = Workload(
     formula="gelu(layer_norm(x + residual) @ weight + bias)",
     inputs=lambda m, n: {"x": (m, n), "residual": (m, n), "weight": (n, n), "bias": (n,)},
-    build=build,
-    shapes=((64, 4096), (512, 4096)),
+    build=lambda m, n: build(n),
+    cases=matrix_cases((64, 4096), (512, 4096)),
     gemm_backend="fuse_epilogue",
     rtol=1e-4,
     atol=1e-3,

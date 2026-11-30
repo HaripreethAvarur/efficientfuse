@@ -3,4 +3,4 @@
 Importing the package does not load PyTorch; GPU code is imported only by commands that run it.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -23,7 +23,7 @@ class WorkloadSpecTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TensorSpec("x", shape)
         with self.assertRaises(ValueError):
-            TensorSpec("x", (2,), dtype="float16")
+            TensorSpec("x", (2,), dtype="float64")
         with self.assertRaises(ValueError):
             WorkloadSpec("w1", (TensorSpec("x", (2,)), TensorSpec("x", (2,))))
         for seed in (-1, True, 2**63):
@@ -34,10 +34,10 @@ class WorkloadSpecTests(unittest.TestCase):
                 WorkloadSpec("test", (TensorSpec("x", (2,)),), rtol=tolerance)
 
     def test_registry(self):
-        self.assertTrue(callable(get_workload("w1", n=3)))
-        self.assertEqual(get_workload_spec("w1", m=2, n=3), w1_spec(2, 3))
+        self.assertTrue(callable(get_workload("w1", "3x3")))
+        self.assertEqual(get_workload_spec("w1", "2x3"), w1_spec(2, 3))
         with self.assertRaisesRegex(ValueError, "Unknown workload"):
-            get_workload("w9", n=3)
+            get_workload("w9", "3x3")
 
 
 if __name__ == "__main__":

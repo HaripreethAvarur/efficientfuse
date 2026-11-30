@@ -9,7 +9,7 @@ from efficientfuse.partition.build import build_partition
 from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
 from efficientfuse.workloads.inputs import make_inputs
-from tests.helpers import w1_spec
+from tests.helpers import capture_w1, w1_spec
 
 
 @unittest.skipUnless(gpu_tests_enabled(), GPU_SKIP_REASON)
@@ -17,7 +17,7 @@ class GraphReplayGpuTests(unittest.TestCase):
     def test_all_partitions_replay_changed_inputs_and_borrowed_outputs(self):
         import torch
 
-        captured = capture_graph(workload_w1)
+        captured = capture_w1()
         inputs = make_inputs(w1_spec(), device="cuda:0")
         with tempfile.TemporaryDirectory() as root:
             for spec in enumerate_partitions(captured.description):
@@ -67,7 +67,7 @@ class GraphReplayGpuTests(unittest.TestCase):
                         executor.run(inputs)
 
     def test_graph_rejects_wrong_shape_before_replay(self):
-        captured = capture_graph(workload_w1)
+        captured = capture_w1()
         built = build_partition(captured, enumerate_partitions(captured.description)[0])
         inputs = make_inputs(w1_spec(), device="cuda:0")
         prepared = prepare_execution(built, inputs, mode="graph", reference=workload_w1)

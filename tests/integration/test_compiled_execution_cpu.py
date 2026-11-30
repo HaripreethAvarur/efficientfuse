@@ -12,7 +12,7 @@ from efficientfuse.partition.build import build_partition
 from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
 from efficientfuse.workloads.inputs import make_inputs
-from tests.helpers import w1_spec
+from tests.helpers import capture_w1, w1_spec
 
 
 @unittest.skipUnless(
@@ -21,7 +21,7 @@ from tests.helpers import w1_spec
 )
 class CompiledCpuTests(unittest.TestCase):
     def setUp(self):
-        self.captured = capture_graph(workload_w1)
+        self.captured = capture_w1(3, 4)
         self.plans = enumerate_partitions(self.captured.description)
         self.inputs = make_inputs(w1_spec(3, 4))
 

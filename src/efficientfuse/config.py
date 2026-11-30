@@ -12,11 +12,9 @@ from .workloads.registry import workload_names
 @dataclass(frozen=True)
 class ExperimentConfig:
     workload: str = "w1"
-    shapes: tuple = ((32, 256),)
+    cases: tuple = ("32x256",)  # case labels from the workload's catalog file (or MxN)
     device: str = "cuda:0"
     modes: tuple = ("launch", "graph")
-    dtype: str = "float32"
-    layout: str = "contiguous"
     seed: int = 0
     rtol: float = 1e-5
     atol: float = 1e-6
@@ -36,29 +34,23 @@ class ExperimentConfig:
     # autotune = Inductor benchmarks cuBLAS vs Triton templates; triton = Triton templates only.
     gemm_backend: str = "default"
     # CUDA Graph input policy: always = copy inputs every replay (original contract);
-    # on_change = inputs already resident on the GPU are not re-copied (spec: report refresh cost separately).
+    # on_change = inputs already resident on the GPU are not re-copied (the pipeline's policy).
     replay_input_refresh: str = "always"
 
     def __post_init__(self):
+        if self.workload not in workload_names():
+            raise ValueError(f"Unknown workload {self.workload!r}")
         if (
-            self.workload not in workload_names()
-            or self.dtype != "float32"
-            or self.layout != "contiguous"
-        ):
-            raise ValueError(
-                f"Supported workloads are {', '.join(workload_names())} with contiguous float32 inputs"
+            not isinstance(self.cases, tuple)
+            or not self.cases
+            or any(
+                not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9_.x-]+", c)
+                for c in self.cases
             )
-        if not isinstance(self.shapes, tuple) or not self.shapes:
-            raise ValueError("shapes must be a nonempty sequence of [M, N] pairs")
-        for shape in self.shapes:
-            if (
-                not isinstance(shape, tuple)
-                or len(shape) != 2
-                or any(type(n) is not int or n < 1 for n in shape)
-            ):
-                raise ValueError("Every shape must contain positive integers M and N")
-        if len(set(self.shapes)) != len(self.shapes):
-            raise ValueError("Duplicate shapes are not allowed")
+        ):
+            raise ValueError("cases must be a nonempty sequence of labels such as 4096x4096")
+        if len(set(self.cases)) != len(self.cases):
+            raise ValueError("Duplicate cases are not allowed")
         if not isinstance(self.device, str) or not re.fullmatch(r"cpu|cuda:[0-9]+", self.device):
             raise ValueError("device must be cpu or an explicit cuda:N")
         if (
@@ -122,10 +114,10 @@ class ExperimentConfig:
     def to_dict(self):
         return portable(asdict(self))
 
-    def for_shape(self, shape):
-        if tuple(shape) not in self.shapes:
-            raise ValueError("Shape is outside the configured experiment")
-        return replace(self, shapes=(tuple(shape),))
+    def for_case(self, case):
+        if case not in self.cases:
+            raise ValueError("Case is outside the configured experiment")
+        return replace(self, cases=(case,))
 
     @classmethod
     def from_dict(cls, data):
@@ -135,12 +127,10 @@ class ExperimentConfig:
         unknown = set(data) - {f.name for f in fields(cls)}
         if unknown:
             raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
-        if "shapes" in data:
-            if not isinstance(data["shapes"], (list, tuple)) or any(
-                not isinstance(v, (list, tuple)) for v in data["shapes"]
-            ):
-                raise ValueError("shapes must be a list of pairs")
-            data["shapes"] = tuple(tuple(v) for v in data["shapes"])
+        if "cases" in data:
+            if not isinstance(data["cases"], (list, tuple)):
+                raise ValueError("cases must be a list of labels")
+            data["cases"] = tuple(data["cases"])
         if "modes" in data:
             if not isinstance(data["modes"], (list, tuple)) or any(
                 not isinstance(v, str) for v in data["modes"]

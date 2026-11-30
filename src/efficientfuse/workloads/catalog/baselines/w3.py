@@ -2,7 +2,7 @@
 
 import torch.nn.functional as F
 
-from efficientfuse.workloads.registry import Workload
+from efficientfuse.workloads.registry import Workload, matrix_cases
 
 
 def build(n):
@@ -15,7 +15,7 @@ def build(n):
 WORKLOAD = Workload(
     formula="gelu(layer_norm(x + residual))",
     inputs=lambda m, n: {"x": (m, n), "residual": (m, n)},
-    build=build,
-    shapes=((32, 1024), (4096, 4096)),
+    build=lambda m, n: build(n),
+    cases=matrix_cases((32, 1024), (4096, 4096)),
     why="The row reduction in LayerNorm changes how fused work is split across the GPU.",
 )

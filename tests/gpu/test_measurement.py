@@ -14,14 +14,14 @@ from efficientfuse.partition.build import build_partition
 from efficientfuse.partition.enumerate import enumerate_partitions
 from tests.helpers import workload_w1
 from efficientfuse.workloads.inputs import make_inputs
-from tests.helpers import w1_spec
+from tests.helpers import capture_w1, w1_spec
 
 
 @unittest.skipUnless(gpu_tests_enabled(), GPU_SKIP_REASON)
 class GpuMeasurementTests(unittest.TestCase):
     def setUp(self):
         self.inputs = make_inputs(w1_spec(), device="cuda:0")
-        graph = capture_graph(workload_w1)
+        graph = capture_w1()
         self.built = build_partition(graph, enumerate_partitions(graph.description)[0])
 
     def test_completed_timing_for_launch_and_graph(self):

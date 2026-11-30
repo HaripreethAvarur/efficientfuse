@@ -6,6 +6,9 @@ import json
 import math
 
 
+DTYPES = ("float32", "bfloat16", "float16", "int64")
+
+
 @dataclass(frozen=True)
 class TensorSpec:
     name: str
@@ -22,8 +25,8 @@ class TensorSpec:
             or any(type(size) is not int or size <= 0 for size in self.shape)
         ):
             raise ValueError("Shape must be a nonempty tuple of positive integers")
-        if self.dtype != "float32" or self.layout != "contiguous":
-            raise ValueError("The initial workload contract requires contiguous float32")
+        if self.dtype not in DTYPES or self.layout != "contiguous":
+            raise ValueError(f"Inputs must be contiguous {', '.join(DTYPES)}")
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from efficientfuse.graph.capture import CapturedGraph, describe_graph
+from efficientfuse.graph.capture import CapturedGraph
 from efficientfuse.graph.ir import InputBinding
 from .enumerate import PartitionSpec, validate_partition
 
@@ -72,27 +72,30 @@ class BuiltPartition:
 
 
 def build_partition(captured: CapturedGraph, spec: PartitionSpec) -> BuiltPartition:
+    """One standalone FX module per group, with explicit inputs and exported values."""
     from torch.fx import Graph, GraphModule
 
-    # Detect stale metadata if someone edited the live graph after capture.
-    current, node_names = describe_graph(captured.module)
-    if current != captured.description or node_names != captured.node_names:
-        raise ValueError("Captured FX graph changed; capture it again before building")
-    validate_partition(current, spec)
+    description = captured.description
+    validate_partition(description, spec)
     fx_by_name = {node.name: node for node in captured.module.graph.nodes}
-    original = {key: fx_by_name[name] for key, name in node_names.items()}
-    operations = {op.id: op for op in current.operations}
-    groups = []
-    later_uses = {}
-    for group_index, node_ids in enumerate(spec.groups):
-        for node_id in node_ids:
-            for dependency in operations[node_id].dependencies:
-                later_uses.setdefault(dependency, set()).add(group_index)
+    original = {key: fx_by_name[name] for key, name in captured.node_names.items()}
+    operations = {op.id: op for op in description.operations}
     group_of = {node_id: i for i, node_ids in enumerate(spec.groups) for node_id in node_ids}
+    needed_later = {description.output.id: len(spec.groups)}  # value -> last group that reads it
+    for node_id, op in operations.items():
+        for dependency in op.dependencies:
+            needed_later[dependency] = max(needed_later.get(dependency, -1), group_of[node_id])
+    input_nodes = {
+        item.id: next(n for n in captured.module.graph.nodes if n.op == "placeholder"
+                      and n.target == item.name)
+        for item in description.inputs
+    }  # fmt: skip
+    original.update(input_nodes)
 
+    groups = []
     for index, node_ids in enumerate(spec.groups):
         members = set(node_ids)
-        # First-use order is deterministic. External inputs include residual/bias.
+        # First-use order is deterministic. External inputs include residuals and biases.
         input_ids = tuple(
             dict.fromkeys(
                 dependency
@@ -103,25 +106,26 @@ def build_partition(captured: CapturedGraph, spec: PartitionSpec) -> BuiltPartit
         )
         graph = Graph()
         remap = {original[key]: graph.placeholder(key) for key in input_ids}
+
+        def lookup(node):
+            if node not in remap and node.op == "get_attr":  # weights live in the group module
+                remap[node] = graph.get_attr(node.target)
+            return remap[node]
+
         for node_id in node_ids:
-            source = original[node_id]
-            remap[source] = graph.node_copy(source, lambda node: remap[node])
-        output_id = node_ids[-1]
-        # Export earlier members that a later group reads, then the group's last value.
-        extra = tuple(
-            node_id
-            for node_id in node_ids[:-1]
-            if any(user > group_of[node_id] for user in later_uses.get(node_id, ()))
-        )
-        output_ids = (*extra, output_id)
+            remap[original[node_id]] = graph.node_copy(original[node_id], lookup)
+        # Export every value a later group (or the final output) reads.
+        output_ids = tuple(n for n in node_ids if needed_later.get(n, -1) > index)
+        if not output_ids:
+            raise ValueError(f"Group {index} of {spec.id} produces nothing later groups use")
         if len(output_ids) == 1:
-            graph.output(remap[original[output_id]])
+            graph.output(remap[original[output_ids[0]]])
         else:
             graph.output(tuple(remap[original[key]] for key in output_ids))
         graph.lint()
         module = GraphModule(
             captured.module, graph, class_name=f"Partition_{spec.id}_Group_{index}"
         )
-        module.graph.lint()
-        groups.append(BuiltGroup(GroupBindings(node_ids, input_ids, output_id, output_ids), module))
-    return BuiltPartition(spec, current.inputs, tuple(groups), current.output.id)
+        bindings = GroupBindings(node_ids, input_ids, output_ids[-1], output_ids)
+        groups.append(BuiltGroup(bindings, module))
+    return BuiltPartition(spec, description.inputs, tuple(groups), description.output.id)

@@ -1,6 +1,6 @@
 """Turn saved planner evidence into results tables and plots. Needs no GPU.
 
-Per shape, results/<workload>/<shape>/:
+Per case, results/<workload>/<case>/:
   summary.csv             every candidate in both measurement passes, with all metrics
   selection.csv           the chosen grouping at each runtime allowance (5%, 10%, 15%)
   runtime_vs_energy.png   every candidate, with the allowance cutoffs
@@ -13,10 +13,9 @@ import json
 from pathlib import Path
 
 from efficientfuse.naming import grouping_name
-from efficientfuse.partition.enumerate import PartitionSpec
 from efficientfuse.planner.select import select_report
 from efficientfuse.records import load_report, summarize_candidate
-from efficientfuse.workloads.registry import get_definition, natural_key, workload_names
+from efficientfuse.workloads.registry import get_definition, group_of, natural_key, workload_names
 
 # Allowed slowdown over the fastest grouping. The first is the planner's predeclared rule, checked
 # by a fresh validation run; the others apply the same rule to the same medians.
@@ -24,7 +23,7 @@ TOLERANCES = (0.05, 0.10, 0.15)
 MODES = {"launch": "ordinary", "graph": "replay"}
 SUMMARY_FIELDS = [
     "workload",
-    "shape",
+    "case",
     "pass",
     "candidate",
     "grouping",
@@ -45,7 +44,7 @@ SUMMARY_FIELDS = [
 ] + [f"best_at_{round(t * 100)}pct" for t in TOLERANCES]
 SELECTION_FIELDS = [
     "workload",
-    "shape",
+    "case",
     "allowance",
     "planner_status",
     "best",
@@ -95,7 +94,15 @@ def choices(report):
 
 def describe(report):
     """Map candidate id -> readable name, grouping, category, mode, and group count."""
-    kinds = [op["kind"] for op in report["metadata"]["planner_identity"]["graph"]["operations"]]
+    graph = report["metadata"]["planner_identity"]["graph"]
+    if graph.get("stages"):
+        stage_names = [stage["name"] for stage in graph["stages"]]
+    else:  # evidence recorded before stages existed: one stage per operation
+        seen, stage_names = {}, []
+        for op in graph["operations"]:
+            seen[op["kind"]] = seen.get(op["kind"], 0) + 1
+            count = seen[op["kind"]]
+            stage_names.append(op["kind"] if count == 1 else f"{op['kind']}#{count}")
     partitions = {p["id"]: tuple(p["cuts"]) for p in report["metadata"]["partitions"]}
     info = {}
     for cid in report["candidates"]:
@@ -110,7 +117,7 @@ def describe(report):
             continue
         pid, mode = cid.rsplit("_", 1)
         cuts = partitions[pid]
-        grouping = grouping_name(PartitionSpec("", cuts, ()), kinds)
+        grouping = grouping_name(cuts, stage_names)
         category = "full" if not any(cuts) else "separate" if all(cuts) else "partial"
         info[cid] = {
             "candidate": f"{grouping}_{MODES[mode]}",
@@ -164,13 +171,13 @@ def measure(report):
     return values
 
 
-def load_shape(shape_dir):
-    """Everything derived for one workload and shape.
+def load_case(case_dir):
+    """Everything derived for one workload and case.
 
     The final pass is the fresh validation run when it is usable, else the initial run.
     """
-    shape_dir = Path(shape_dir)
-    raw = shape_dir / "raw"
+    case_dir = Path(case_dir)
+    raw = case_dir / "raw"
     decision = json.loads((raw / "decision.json").read_text())
     reports = {
         name: load_report(raw / f"{name}.json")
@@ -192,7 +199,7 @@ def load_shape(shape_dir):
             seconds, joules = v["seconds"], v["joules"]
             row = {
                 "workload": report["metadata"]["workload"]["name"],
-                "shape": shape_dir.name,
+                "case": case_dir.name,
                 "pass": name,
                 **d,
                 "kernels": v["kernels"],
@@ -232,7 +239,7 @@ def load_shape(shape_dir):
         initial = picks.get("initial", ("", {}, None))[1].get(tolerance, (None, None))[1]
         row = {
             "workload": report["metadata"]["workload"]["name"],
-            "shape": shape_dir.name,
+            "case": case_dir.name,
             "allowance": pct(tolerance),
             "planner_status": decision.get("status", "") if tolerance == TOLERANCES[0] else "",
             "best": info[chosen]["candidate"] if chosen else "",
@@ -259,8 +266,8 @@ def load_shape(shape_dir):
     environment = report["environment"]
     return {
         "workload": report["metadata"]["workload"]["name"],
-        "shape": shape_dir.name,
-        "dir": shape_dir,
+        "case": case_dir.name,
+        "dir": case_dir,
         "status": decision.get("status", ""),
         "final_pass": final,
         "problem": problem,
@@ -294,14 +301,14 @@ def _style(axis):
     axis.tick_params(colors=MUTED, labelsize=8)
 
 
-def plot_shape(shape, path):
+def plot_case(case, path):
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
-    values, info, picks = shape["values"], shape["info"], shape["picks"]
+    values, info, picks = case["values"], case["info"], case["picks"]
     figure, axis = plt.subplots(figsize=(9, 5.5), layout="constrained")
     for cid, d in info.items():
         (x, x0, x1), (y, y0, y1) = values[cid]["runtime"], values[cid]["energy"]
@@ -403,7 +410,7 @@ def plot_shape(shape, path):
         or "none selected"
     )
     axis.set_title(
-        f"{shape['workload']} {shape['shape']}: runtime vs energy ({shape['final_pass']} pass)\n"
+        f"{case['workload']} {case['case']}: runtime vs energy ({case['final_pass']} pass)\n"
         f"Lowest energy within the runtime allowance: {chosen}",
         fontsize=10,
         color=INK,
@@ -412,87 +419,63 @@ def plot_shape(shape, path):
     plt.close(figure)
 
 
-def plot_index(shapes, path):
+def plot_index(cases, path):
+    """One row per workload case: energy of the chosen grouping relative to full fusion."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    shapes = [s for s in shapes if any(r["energy_vs_best_full_pct"] != "" for r in s["selection"])]
-    if not shapes:
+    cases = [c for c in cases if any(r["energy_vs_best_full_pct"] != "" for r in c["selection"])]
+    if not cases:
         return False
-    figure, axis = plt.subplots(figsize=(max(6, 1.3 * len(shapes) + 2), 4.8), layout="constrained")
-    width = 0.8 / len(TOLERANCES)
-    for si, shape in enumerate(shapes):
-        for ti, (row, color) in enumerate(zip(shape["selection"], ALLOWANCE_COLORS)):
+    height = 0.8 / len(TOLERANCES)
+    figure, axis = plt.subplots(figsize=(9, 1.2 + 0.42 * len(cases)), layout="constrained")
+    values = []
+    for ci, case in enumerate(cases):
+        for ti, (row, color) in enumerate(zip(case["selection"], ALLOWANCE_COLORS)):
             if row["energy_vs_best_full_pct"] == "":
                 continue
             value = 1 + row["energy_vs_best_full_pct"] / 100
-            x = si + (ti - (len(TOLERANCES) - 1) / 2) * width
-            axis.bar(
-                x,
-                value,
-                width=width - 0.04,
-                color=color,
-                edgecolor="white",
-                linewidth=2,
-                label=f"best @ {row['allowance']}" if si == 0 else None,
-            )
+            values.append(value)
+            y = ci + (ti - (len(TOLERANCES) - 1) / 2) * height
+            axis.barh(y, value, height=height - 0.03, color=color, edgecolor="white", linewidth=1,
+                      label=f"best @ {row['allowance']}" if ci == 0 else None)  # fmt: skip
             if abs(value - 1) >= 0.02:
-                axis.annotate(
-                    f"{value:.2f}",
-                    (x, value),
-                    xytext=(0, 3),
-                    textcoords="offset points",
-                    ha="center",
-                    fontsize=7,
-                    color=MUTED,
-                )
-    axis.axhline(1, color=INK, linewidth=1)
-    tallest = max(
-        1 + r["energy_vs_best_full_pct"] / 100
-        for s in shapes
-        for r in s["selection"]
-        if r["energy_vs_best_full_pct"] != ""
-    )
-    axis.set_ylim(0, max(1.25, tallest * 1.15))
-    axis.set_xticks(
-        range(len(shapes)),
-        [f"{s['workload']}\n{s['shape']}" for s in shapes],
-        fontsize=8,
-        color=INK,
-    )
-    axis.set_ylabel("Energy of best grouping ÷ best full fusion", color=INK)
-    axis.set_title(
-        "Below 1.0: a split saves energy over full fusion. At 1.0: full fusion is best.",
-        fontsize=10,
-        color=INK,
-    )
+                axis.annotate(f"{value:.2f}", (value, y), xytext=(3, 0), textcoords="offset points",
+                              va="center", fontsize=7, color=MUTED)  # fmt: skip
+    axis.axvline(1, color=INK, linewidth=1)
+    axis.set_xlim(0, max(1.25, max(values) * 1.1))
+    axis.set_yticks(range(len(cases)), [f"{c['workload']} · {c['case']}" for c in cases],
+                    fontsize=8, color=INK)  # fmt: skip
+    axis.invert_yaxis()
+    axis.set_xlabel("Energy of best grouping ÷ best full fusion", color=INK)
+    axis.set_title("Left of 1.0: a split saves energy over full fusion. At 1.0: full fusion wins.",
+                   fontsize=10, color=INK)  # fmt: skip
     _style(axis)
-    axis.grid(axis="x", visible=False)
-    axis.legend(fontsize=8, frameon=False, ncols=len(TOLERANCES), loc="upper center")
+    axis.grid(axis="y", visible=False)
+    axis.legend(fontsize=8, frameon=False, ncols=len(TOLERANCES), loc="lower right")
     figure.savefig(path, dpi=150)
     plt.close(figure)
     return True
 
 
-def write_shape(shape_dir):
-    shape = load_shape(shape_dir)
-    _write_csv(shape_dir / "summary.csv", SUMMARY_FIELDS, shape["rows"])
-    _write_csv(shape_dir / "selection.csv", SELECTION_FIELDS, shape["selection"])
-    if shape["picks"]:
-        plot_shape(shape, shape_dir / "runtime_vs_energy.png")
-    return shape
+def write_case(case_dir):
+    case = load_case(case_dir)
+    _write_csv(case_dir / "summary.csv", SUMMARY_FIELDS, case["rows"])
+    _write_csv(case_dir / "selection.csv", SELECTION_FIELDS, case["selection"])
+    if case["picks"]:
+        plot_case(case, case_dir / "runtime_vs_energy.png")
+    return case
 
 
-def shape_dirs(results):
-    """results/<workload>/<shape>/ folders holding planner evidence, in workload then size order."""
+def case_dirs(results):
+    """results/<workload>/<case>/ folders holding planner evidence, in catalog then case order."""
+    from efficientfuse.workloads.registry import workload_names
 
-    def key(shape_dir):
-        m, n = (int(v) for v in shape_dir.name.split("x"))
-        return natural_key(shape_dir.parent.name), m, n
-
-    return sorted((p.parent.parent for p in Path(results).glob("*/*/raw/decision.json")), key=key)
+    order = {name: i for i, name in enumerate(workload_names())}
+    found = [p.parent.parent for p in Path(results).glob("*/*/raw/decision.json")]
+    return sorted(found, key=lambda d: (order.get(d.parent.name, len(order)), natural_key(d.name)))
 
 
 def _cell(row, problem=None):
@@ -506,22 +489,22 @@ def _cell(row, problem=None):
 
 
 def write_index(results):
-    """Rebuild results/README.md and the cross-workload tables from every measured shape."""
+    """Rebuild results/README.md and the cross-workload tables from every measured case."""
     results = Path(results)
     results.mkdir(parents=True, exist_ok=True)
-    shapes = [load_shape(d) for d in shape_dirs(results)]
+    cases = [load_case(d) for d in case_dirs(results)]
     _write_csv(
         results / "summary.csv",
         SUMMARY_FIELDS,
-        [r for s in shapes for r in s["rows"] if r["pass"] == s["final_pass"]],
+        [r for s in cases for r in s["rows"] if r["pass"] == s["final_pass"]],
     )
     _write_csv(
-        results / "selections.csv", SELECTION_FIELDS, [r for s in shapes for r in s["selection"]]
+        results / "selections.csv", SELECTION_FIELDS, [r for s in cases for r in s["selection"]]
     )
-    has_plot = plot_index(shapes, results / "energy_vs_full.png")
+    has_plot = plot_index(cases, results / "energy_vs_full.png")
     measured = {}
-    for s in shapes:
-        measured.setdefault(s["workload"], []).append(s["shape"])
+    for s in cases:
+        measured.setdefault(s["workload"], []).append(s["case"])
     lines = [
         "# Results",
         "",
@@ -531,8 +514,8 @@ def write_index(results):
         "",
         "## Workloads",
         "",
-        "| Workload | Formula | Why splitting might win | Measured shapes |",
-        "|---|---|---|---|",
+        "| Workload | Group | What it computes | Source | Why splitting might win | Measured |",
+        "|---|---|---|---|---|---|",
     ]
     for name in workload_names():
         definition = get_definition(name)
@@ -540,8 +523,9 @@ def write_index(results):
             ", ".join(f"[{label}]({name}/{label}/)" for label in measured.get(name, []))
             or "not run yet"
         )
-        why = definition.why.replace("|", "\\|")
-        lines.append(f"| {name} | `{definition.formula}` | {why} | {done} |")
+        group = group_of(name) + (" (pipeline test)" if group_of(name) == "baselines" else "")
+        cells = [name, group, definition.formula, definition.source or "—", definition.why]
+        lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + f" | {done} |")
     allowances = " | ".join(f"Best @ {pct(t)}" for t in TOLERANCES)
     lines += [
         "",
@@ -555,32 +539,32 @@ def write_index(results):
         "Planner status `validated` means a fresh second "
         f"run picked the same grouping at {pct(TOLERANCES[0])}.",
         "",
-        f"| Workload | Shape | Planner @ {pct(TOLERANCES[0])} | {allowances} |",
+        f"| Workload | Case | Planner @ {pct(TOLERANCES[0])} | {allowances} |",
         "|---|---|---|" + "---|" * len(TOLERANCES),
     ]
-    for s in shapes:
+    for s in cases:
         cells = " | ".join(_cell(r, s["problem"]) for r in s["selection"])
         lines.append(
-            f"| {s['workload']} | [{s['shape']}]({s['workload']}/{s['shape']}/) "
+            f"| {s['workload']} | [{s['case']}]({s['workload']}/{s['case']}/) "
             f"| {s['status']} | {cells} |"
         )
-    if not shapes:
+    if not cases:
         lines.append("| — | — | — |" + " — |" * len(TOLERANCES))
     if has_plot:
         lines += ["", "![Energy of the best grouping vs full fusion](energy_vs_full.png)"]
-    software = sorted({s["software"] for s in shapes})
+    software = sorted({s["software"] for s in cases})
     lines += [
         "",
         "## Files",
         "",
-        "- `summary.csv`: every candidate of every shape (final pass). Columns: runtime (µs) "
+        "- `summary.csv`: every candidate of every case (final pass). Columns: runtime (µs) "
         "and GPU energy (mJ) medians with min/max over rounds; `power_W` = energy ÷ runtime "
         "(average power); `*_vs_full` = ratio to full fusion in the same execution mode "
         "(below 1 is better); `edp` = energy × runtime; `kernels` = kernel "
         "launches per call; `best_at_*` marks the chosen grouping.",
         "- `selections.csv`: the chosen grouping at each allowance, with its slowdown and "
         "energy change.",
-        "- `<workload>/<shape>/`: the same tables for one shape (both passes), "
+        "- `<workload>/<case>/`: the same tables for one case (both passes), "
         "`runtime_vs_energy.png`, and `raw/` "
         "planner evidence.",
         "- `../archive/results/`: earlier per-person runs (v1–v7), kept for reference.",
@@ -593,4 +577,4 @@ def write_index(results):
             "compare winners, not absolute numbers."
         )
     (results / "README.md").write_text("\n".join(lines) + "\n")
-    return shapes
+    return cases

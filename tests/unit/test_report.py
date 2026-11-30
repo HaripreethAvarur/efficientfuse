@@ -57,7 +57,11 @@ class ReportTests(unittest.TestCase):
             # last_pair (107 us, 10 uJ). Best full fusion uses 80 uJ.
             self.assertEqual(
                 [r["best"] for r in selection],
-                ["first_pair_ordinary", "last_pair_ordinary", "last_pair_ordinary"],
+                [
+                    "[add+relu][add#2]_ordinary",
+                    "[add][relu+add#2]_ordinary",
+                    "[add][relu+add#2]_ordinary",
+                ],
             )
             self.assertEqual([r["allowance"] for r in selection], ["5%", "10%", "15%"])
             self.assertEqual(
@@ -68,12 +72,12 @@ class ReportTests(unittest.TestCase):
             rows = {r["candidate"]: r for r in read_csv(results / "summary.csv")}
             self.assertEqual(len(rows), 9)  # 4 groupings x 2 modes + eager
             self.assertEqual(
-                rows["last_pair_replay"]["energy_vs_full"], "0.111"
+                rows["[add][relu+add#2]_replay"]["energy_vs_full"], "0.111"
             )  # 10 uJ vs full replay 90 uJ
-            self.assertEqual(rows["first_pair_ordinary"]["best_at_5pct"], "yes")
+            self.assertEqual(rows["[add+relu][add#2]_ordinary"]["best_at_5pct"], "yes")
             self.assertEqual(rows["full_ordinary"]["category"], "full")
             readme = (results / "README.md").read_text()
-            self.assertIn("`first_pair_ordinary` (-50.0%)", readme)
+            self.assertIn("`[add+relu][add#2]_ordinary` (-50.0%)", readme)
             self.assertIn("| w1 | [32x256](w1/32x256/) | validated |", readme)
             shape = results / "w1" / "32x256"
             self.assertTrue((shape / "summary.csv").exists() and (shape / "selection.csv").exists())

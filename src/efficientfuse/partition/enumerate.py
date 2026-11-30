@@ -1,4 +1,9 @@
-"""Enumerate every contiguous partition. This module does not import PyTorch."""
+"""Enumerate every grouping of a workload's stages. This module does not import PyTorch.
+
+A grouping is one 0/1 cut bit per boundary between consecutive stages (1 = compile the stages on
+either side separately). A workload with S stages therefore has 2^(S-1) groupings, from full
+fusion (all bits 0) to fully separate (all bits 1).
+"""
 
 from dataclasses import dataclass
 from itertools import product
@@ -16,7 +21,7 @@ class SearchSpaceTooLarge(ValueError):
 class PartitionSpec:
     graph_fingerprint: str
     cuts: tuple[int, ...]
-    groups: tuple[tuple[str, ...], ...]
+    groups: tuple[tuple[str, ...], ...]  # operation IDs compiled together, in order
 
     @property
     def id(self) -> str:
@@ -35,31 +40,37 @@ class PartitionSpec:
         }
 
 
-def groups_from_cuts(
-    node_ids: tuple[str, ...], cuts: tuple[int, ...]
-) -> tuple[tuple[str, ...], ...]:
-    if not node_ids or len(set(node_ids)) != len(node_ids):
-        raise ValueError("Expected a nonempty sequence of unique operation IDs")
-    if len(cuts) != len(node_ids) - 1 or any(
+def groups_from_cuts(stages, cuts: tuple[int, ...]) -> tuple[tuple[str, ...], ...]:
+    """Operation IDs per group. `stages` is a sequence of operation-ID tuples."""
+    stages = tuple(tuple(stage) for stage in stages)
+    if not stages or any(not stage for stage in stages):
+        raise ValueError("Expected a nonempty sequence of nonempty stages")
+    flattened = [op_id for stage in stages for op_id in stage]
+    if len(set(flattened)) != len(flattened):
+        raise ValueError("Operation IDs must be unique")
+    if len(cuts) != len(stages) - 1 or any(
         type(bit) is not int or bit not in (0, 1) for bit in cuts
     ):
-        raise ValueError("Expected one 0/1 cut bit per operation boundary")
-    groups = [[node_ids[0]]]
-    for cut, node_id in zip(cuts, node_ids[1:]):
+        raise ValueError("Expected one 0/1 cut bit per stage boundary")
+    groups = [list(stages[0])]
+    for cut, stage in zip(cuts, stages[1:]):
         if cut:
-            groups.append([node_id])
+            groups.append(list(stage))
         else:
-            groups[-1].append(node_id)
+            groups[-1].extend(stage)
     return tuple(tuple(group) for group in groups)
+
+
+def _stage_ops(graph: NormalizedGraph):
+    return tuple(stage.op_ids for stage in graph.stages)
 
 
 def validate_partition(graph: NormalizedGraph, partition: PartitionSpec) -> None:
     validate_graph(graph)
     if partition.graph_fingerprint != graph.fingerprint:
         raise ValueError("Partition belongs to a different graph")
-    expected = groups_from_cuts(tuple(op.id for op in graph.operations), partition.cuts)
-    if partition.groups != expected:
-        raise ValueError("Partition groups do not match their cuts and graph order")
+    if partition.groups != groups_from_cuts(_stage_ops(graph), partition.cuts):
+        raise ValueError("Partition groups do not match their cuts and stages")
 
 
 def enumerate_partitions(
@@ -68,20 +79,15 @@ def enumerate_partitions(
     validate_graph(graph)
     if type(max_partitions) is not int or max_partitions < 1:
         raise ValueError("max_partitions must be a positive integer")
-    node_ids = tuple(op.id for op in graph.operations)
-    gaps = len(node_ids) - 1
-    if gaps >= max_partitions.bit_length():
+    gaps = len(graph.stages) - 1
+    if gaps >= max_partitions.bit_length() or (1 << gaps) > max_partitions:
         raise SearchSpaceTooLarge(
-            f"This graph requires 2**{gaps} partitions; limit is {max_partitions}"
+            f"{len(graph.stages)} stages give 2**{gaps} groupings; the limit is {max_partitions}. "
+            "Use coarser stages for this workload."
         )
-    count = 1 << gaps
-    if count > max_partitions:
-        raise SearchSpaceTooLarge(
-            f"This graph requires {count} partitions; limit is {max_partitions}"
-        )
-    fingerprint = graph.fingerprint
+    stages, fingerprint = _stage_ops(graph), graph.fingerprint
     return tuple(
-        PartitionSpec(fingerprint, cuts, groups_from_cuts(node_ids, cuts))
+        PartitionSpec(fingerprint, cuts, groups_from_cuts(stages, cuts))
         for cuts in product((0, 1), repeat=gaps)
     )
 

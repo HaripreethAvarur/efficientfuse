@@ -22,9 +22,9 @@ class PlannerCpuTests(unittest.TestCase):
         import torch
 
         config = ExperimentConfig(
-            shapes=((3, 4),), device="cpu", modes=("launch",), window_seconds=0.01
+            cases=("3x4",), device="cpu", modes=("launch",), window_seconds=0.01
         )
-        context = create_context(config, (3, 4))
+        context = create_context(config, "3x4")
         with tempfile.TemporaryDirectory() as root, ExecutorRegistry() as registry:
             calls = []
 
@@ -53,6 +53,9 @@ class PlannerCpuTests(unittest.TestCase):
             self.assertEqual(main(["run", "w9"]), 2)
             self.assertIn("Unknown workload 'w9'", errors.getvalue())
             self.assertNotIn("Traceback", errors.getvalue())
+        with io.StringIO() as errors, redirect_stderr(errors):
+            self.assertEqual(main(["run", "vision"]), 2)  # run takes specific workloads only
+            self.assertIn("specific workloads", errors.getvalue())
 
 
 class OfflineCliTests(unittest.TestCase):

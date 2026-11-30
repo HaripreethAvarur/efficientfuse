@@ -5,15 +5,15 @@ from efficientfuse.config import ExperimentConfig
 
 class ConfigTests(unittest.TestCase):
     def test_round_trip_and_single_shape_case(self):
-        config = ExperimentConfig.from_dict({"shapes": [[32, 256], [1024, 4096]]})
-        self.assertEqual(len(config.shapes), 2)
-        self.assertEqual(config.for_shape((32, 256)).shapes, ((32, 256),))
+        config = ExperimentConfig.from_dict({"cases": ["32x256", "b8_s128"]})
+        self.assertEqual(len(config.cases), 2)
+        self.assertEqual(config.for_case("32x256").cases, ("32x256",))
         self.assertEqual(ExperimentConfig.from_dict(config.to_dict()), config)
 
     def test_invalid_or_unsupported_config_is_not_silently_accepted(self):
         for data in (
             {"round": 5},
-            {"shapes": [[True, 256]]},
+            {"cases": [True]},
             {"modes": ["launch", "launch"]},
             {"workload": "w9"},
             {"dtype": "float16"},
@@ -22,7 +22,7 @@ class ConfigTests(unittest.TestCase):
             {"rounds": True},
             {"seed": -1},
             {"eager_baseline": 1},
-            {"shapes": [[1, 2], [1, 2]]},
+            {"cases": ["1x2", "1x2"]},
         ):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 ExperimentConfig.from_dict(data)

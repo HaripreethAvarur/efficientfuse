@@ -1,9 +1,10 @@
 """Check a workload on CPU, measure it on the GPU, and rebuild results/.
 
-Every run measures every grouping of the workload in both execution modes (ordinary launch and
-CUDA Graph replay) plus eager PyTorch, then repeats the whole comparison from scratch to validate
-the winner. The full planner output (kernel traces, logs, decision cache) stays in runs/, which git
-ignores; the evidence the tables are built from is copied to results/<workload>/<shape>/raw/.
+Every run measures every grouping of the workload's stages in both execution modes (ordinary
+launch and CUDA Graph replay) plus eager PyTorch, then repeats the whole comparison from scratch
+to validate the winner. The full planner output (kernel traces, logs, decision cache) stays in
+runs/, which git ignores; the evidence the tables are built from is copied to
+results/<workload>/<case>/raw/.
 """
 
 import shutil
@@ -14,32 +15,26 @@ from pathlib import Path
 from efficientfuse import report
 from efficientfuse.config import ExperimentConfig
 from efficientfuse.records import load_report
-from efficientfuse.workloads.registry import get_definition, get_workload_spec
+from efficientfuse.workloads.registry import case_params, get_definition, get_workload_spec
 
 EVIDENCE = ("initial.json", "validation.json", "decision.json")
+# At most 32 groupings (6 stages) per workload: 65 candidates, about two hours per case.
+MAX_GROUPINGS = 32
 
 
-def shape_label(shape):
-    return f"{shape[0]}x{shape[1]}"
-
-
-def parse_shape(text):
-    try:
-        m, n = (int(v) for v in text.lower().split("x"))
-    except ValueError:
-        raise ValueError(f"Shape {text!r} must look like 4096x4096") from None
-    return m, n
-
-
-def experiment_config(name, shapes=None):
+def experiment_config(name, cases=None):
     """Measurement policy for one workload: the shared rules plus its catalog settings."""
     definition = get_definition(name)
+    cases = tuple(cases or definition.cases)
+    for case in cases:
+        case_params(name, case)  # fail early on an unknown case label
     return ExperimentConfig(
         workload=name,
-        shapes=tuple(tuple(s) for s in (shapes or definition.shapes)),
+        cases=cases,
         device="cuda:0",
         modes=("launch", "graph"),
         partitions=None,  # None = every grouping, always
+        max_partitions=MAX_GROUPINGS,
         rtol=definition.rtol,
         atol=definition.atol,
         gemm_backend=definition.gemm_backend,
@@ -52,40 +47,42 @@ def experiment_config(name, shapes=None):
 
 
 def check(name, log=print):
-    """CPU-only check: the graph captures and every grouping matches eager PyTorch."""
+    """CPU-only check: the workload exports, and every grouping matches the eager workload.
+
+    Uses the workload's `check_case` (or its first case). Returns the number of groupings.
+    """
     import torch
+
     from efficientfuse.graph.capture import capture_graph
     from efficientfuse.partition.build import build_partition
     from efficientfuse.partition.enumerate import enumerate_partitions
     from efficientfuse.workloads.inputs import make_inputs
+    from efficientfuse.workloads.registry import get_workload
 
     definition = get_definition(name)
     config = experiment_config(name)
-    m, n = 8, 16
-    function = definition.build(n)
-    captured = capture_graph(function)
-    kinds = [op.kind for op in captured.description.operations]
+    case = next(iter(definition.cases))
+    params = {**case_params(name, case), **definition.check_case}
+    workload = get_workload(name, case, params=params)
+    inputs = make_inputs(get_workload_spec(name, case, params=params))
+    captured = capture_graph(workload, inputs, stages=definition.stages)
     partitions = enumerate_partitions(captured.description, max_partitions=config.max_partitions)
-    inputs = make_inputs(get_workload_spec(name, m=m, n=n))
-    expected = function(**inputs)
-    for partition in partitions:
-        torch.testing.assert_close(
-            build_partition(captured, partition).run(inputs),
-            expected,
-            rtol=definition.rtol,
-            atol=definition.atol,
-        )
-    candidates = len(partitions) * len(config.modes) + 1
+    with torch.no_grad():
+        expected = workload(**inputs)
+        for partition in partitions:
+            actual = build_partition(captured, partition).run(inputs)
+            torch.testing.assert_close(actual, expected, rtol=definition.rtol, atol=definition.atol)
+    stages = [stage.name for stage in captured.description.stages]
     log(
-        f"{name}: OK  {' -> '.join(kinds)}  |  {len(partitions)} groupings x 2 modes + eager"
-        f" = {candidates} candidates "
-        f"per shape  |  shapes {', '.join(shape_label(s) for s in config.shapes)}"
+        f"{name}: OK  {len(captured.description.operations)} ops in {len(stages)} stages "
+        f"[{', '.join(stages)}]  ->  {len(partitions)} groupings x 2 modes + eager "
+        f"= {2 * len(partitions) + 1} candidates per case"
     )
     return len(partitions)
 
 
 def publish(run_dir, dest):
-    """Replace results/<workload>/<shape>/ with this run's evidence if the measurement completed."""
+    """Replace results/<workload>/<case>/ with this run's evidence if the measurement completed."""
     initial = load_report(Path(run_dir) / "initial.json")
     if initial["scope"] != "gpu" or not initial["complete"]:
         raise RuntimeError(
@@ -100,38 +97,38 @@ def publish(run_dir, dest):
             shutil.copy2(Path(run_dir) / name, dest / "raw" / name)
 
 
-def run(name, root, shapes=None):
-    """Measure one workload at each shape on cuda:0 and refresh its results.
+def run(name, root, cases=None):
+    """Measure one workload at each case on cuda:0 and refresh its results.
 
-    Returns True when every shape was measured and published.
+    Returns True when every case was measured and published.
     """
     from efficientfuse.planner.calibrate import calibrate_context, create_context
 
     root = Path(root)
-    config = experiment_config(name, shapes)
+    config = experiment_config(name, cases)
     success = True
-    for shape in config.shapes:
-        label = shape_label(shape)
-        work, dest = root / "runs" / name / label, root / "results" / name / label
+    for case in config.cases:
+        work, dest = root / "runs" / name / case, root / "results" / name / case
         work.mkdir(parents=True, exist_ok=True)
         with open(work / "run.log", "a") as log_file:
 
             def say(message):
-                line = f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name} {label}  {message}"
+                line = f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {name} {case}  {message}"
                 print(line, flush=True)
                 log_file.write(line + "\n")
                 log_file.flush()
 
             try:
-                context = create_context(config, shape, exclusive_gpu=True)
+                context = create_context(config, case, exclusive_gpu=True)
                 if context.environment.get("status") != "cuda_available":
                     raise RuntimeError(
                         f"No usable GPU ({context.environment.get('reason')}). "
                         f"Run on a GPU node, e.g. sbatch run.sh {name}"
                     )
+                stages = [stage.name for stage in context.captured.description.stages]
                 say(
-                    f"{len(context.candidates)} compiled candidates + eager; "
-                    "measuring, then validating from scratch"
+                    f"{len(context.candidates)} compiled candidates + eager over stages "
+                    f"[{', '.join(stages)}]; measuring, then validating from scratch"
                 )
                 decision = calibrate_context(
                     context,
@@ -145,15 +142,14 @@ def run(name, root, shapes=None):
                     f"({decision.get('reason')})"
                 )
                 publish(Path(decision["decision_path"]).parent, dest)
-                shape_result = report.write_shape(dest)
-                for row in shape_result["selection"]:
+                case_result = report.write_case(dest)
+                for row in case_result["selection"]:
                     say(
                         f"best @ {row['allowance']}: {row['best'] or '-'}  "
-                        "energy vs best full fusion: "
-                        f"{row['energy_vs_best_full_pct']}%"
+                        f"energy vs best full fusion: {row['energy_vs_best_full_pct']}%"
                     )
                 say(f"results: {dest}")
-            except Exception as error:  # one failed shape must not stop the others
+            except Exception as error:  # one failed case must not stop the others
                 success = False
                 say(f"FAILED: {type(error).__name__}: {error}")
                 log_file.write(traceback.format_exc())
@@ -161,13 +157,13 @@ def run(name, root, shapes=None):
 
 
 def summarize(root, log=print):
-    """Rebuild every per-shape table and plot, then the index, from saved evidence (no GPU)."""
+    """Rebuild every per-case table and plot, then the index, from saved evidence (no GPU)."""
     results = Path(root) / "results"
-    for shape_dir in report.shape_dirs(results):
-        shape = report.write_shape(shape_dir)
-        if shape["problem"]:
+    for case_dir in report.case_dirs(results):
+        case = report.write_case(case_dir)
+        if case["problem"]:
             log(
-                f"{shape['workload']} {shape['shape']}: no grouping selected "
-                f"({shape['problem']}); rerun this workload"
+                f"{case['workload']} {case['case']}: no grouping selected "
+                f"({case['problem']}); rerun this workload"
             )
     return report.write_index(results)

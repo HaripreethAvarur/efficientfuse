@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "efficientfuse"
-version = "0.2.0"
+version = "0.3.0"
 description = "Measure which grouping of fused GPU operations uses the least energy"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 torch = ["torch>=2.5,<3"]
+models = ["transformers>=5", "diffusers>=0.40", "accelerate>=1"]
 measurement = ["nvidia-ml-py>=12,<14"]
 analysis = ["matplotlib>=3.8,<4"]
 test = ["pytest>=8"]

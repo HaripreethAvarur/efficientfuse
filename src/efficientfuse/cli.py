@@ -1,12 +1,14 @@
 """EfficientFuse command-line interface.
 
-    efficientfuse list                        workloads, default shapes, and which are measured
-    efficientfuse check [w4 ...]              CPU check: every grouping matches eager PyTorch
-    efficientfuse run w4 [w5 ...] [--shapes]  measure on the GPU and update results/ ("all" = all)
-    efficientfuse summarize                   rebuild results/ tables and plots from saved data
-    efficientfuse env [--output FILE]         record the GPU, driver, and software environment
+    efficientfuse list                             workloads by group, their cases, what is measured
+    efficientfuse check [NAME ...]                 CPU check: every grouping matches the eager model
+    efficientfuse run WORKLOAD [...] [--cases]     measure on the GPU and update results/
+    efficientfuse summarize                        rebuild results/ tables and plots from saved data
+    efficientfuse env [--output FILE]              record the GPU, driver, and software environment
 
-`python main.py <command>` is the same program; `sbatch run.sh <workloads>` wraps `run` for Slurm.
+`run` takes specific workload names (e.g. bert_layer). `check` also accepts a group (vision) or
+"all", since it only runs on the CPU. `python main.py <command>` is the same program, and
+`sbatch run.sh <workload>` wraps `run` for Slurm.
 """
 
 import argparse
@@ -25,11 +27,11 @@ def _parser():
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
     commands.add_parser("list", help="list workloads and what has been measured")
-    check = commands.add_parser("check", help="CPU check of workloads (default: all)")
-    check.add_argument("workloads", nargs="*")
+    check = commands.add_parser("check", help="CPU check of workloads or groups (default: all)")
+    check.add_argument("names", nargs="*", metavar="NAME")
     run = commands.add_parser("run", help="measure workloads on the GPU and update results/")
-    run.add_argument("workloads", nargs="+", help='workload names, or "all"')
-    run.add_argument("--shapes", nargs="+", metavar="MxN", help="override the default shapes")
+    run.add_argument("names", nargs="+", metavar="WORKLOAD", help="workload names, e.g. bert_layer")
+    run.add_argument("--cases", nargs="+", metavar="CASE", help="override the default cases")
     commands.add_parser("summarize", help="rebuild results/ from saved data (no GPU)")
     env = commands.add_parser("env", help="record the GPU and software environment")
     env.add_argument("--device", default="cuda:0")
@@ -37,38 +39,59 @@ def _parser():
     return parser
 
 
+def _expand(names):
+    """Workload names from a mix of workload names, group names, and "all"."""
+    from efficientfuse.workloads.registry import group_of, groups, workload_names
+
+    selected = []
+    for name in names:
+        if name == "all":
+            selected += workload_names()
+        elif name in groups():
+            selected += [w for w in workload_names() if group_of(w) == name]
+        else:
+            selected.append(name)
+    return list(dict.fromkeys(selected))
+
+
 def _list(root):
     from efficientfuse import report
-    from efficientfuse.pipeline import shape_label
-    from efficientfuse.workloads.registry import get_definition, workload_names
+    from efficientfuse.workloads.registry import get_definition, group_of, workload_names
 
-    measured = {(d.parent.name, d.name) for d in report.shape_dirs(root / "results")}
+    measured = {(d.parent.name, d.name) for d in report.case_dirs(root / "results")}
+    group = None
     for name in workload_names():
+        if group_of(name) != group:
+            group = group_of(name)
+            print(f"\n{group}")
         definition = get_definition(name)
-        shapes = ", ".join(
-            shape_label(s) + (" (measured)" if (name, shape_label(s)) in measured else "")
-            for s in definition.shapes
+        cases = ", ".join(
+            case + (" (measured)" if (name, case) in measured else "") for case in definition.cases
         )
-        print(f"{name:6} {definition.formula}")
-        print(f"       shapes: {shapes}")
-        print(f"       why:    {definition.why}")
+        print(f"  {name:22} {definition.formula}")
+        if definition.source:
+            print(f"  {'':22} source: {definition.source}")
+        print(f"  {'':22} cases:  {cases}")
     return 0
 
 
-def _run(root, names, shapes):
+def _run(root, names, cases):
     from efficientfuse import pipeline, report
-    from efficientfuse.workloads.registry import get_definition, workload_names
+    from efficientfuse.workloads.registry import groups
 
-    names = list(workload_names()) if names == ["all"] else names
     for name in names:
-        get_definition(name)  # fail on a typo before any GPU work starts
-    shapes = [pipeline.parse_shape(s) for s in shapes] if shapes else None
-    succeeded = [pipeline.run(name, root, shapes) for name in names]
+        if name in ("all", *groups()):
+            raise ValueError(
+                f"run takes specific workloads, not {name!r}; see `python main.py list`"
+            )
+    for name in names:
+        pipeline.experiment_config(name, cases)  # fail on a typo before any GPU work starts
+    succeeded = [pipeline.run(name, root, cases) for name in names]
     report.write_index(root / "results")
     if all(succeeded):
         print(f"Done. Summary: {root / 'results' / 'README.md'}")
         return 0
-    print("Finished with failures; see runs/<workload>/<shape>/run.log")
+    print("Finished with failures; see runs/<workload>/<case>/run.log")
     return 1
 
 
@@ -93,19 +116,18 @@ def main(argv=None, root=None):
             return _list(root)
         if args.command == "check":
             from efficientfuse.pipeline import check
-            from efficientfuse.workloads.registry import workload_names
 
-            for name in args.workloads or workload_names():
+            for name in _expand(args.names or ["all"]):
                 check(name)
             return 0
         if args.command == "run":
-            return _run(root, args.workloads, args.shapes)
+            return _run(root, args.names, args.cases)
         if args.command == "summarize":
             from efficientfuse.pipeline import summarize
 
-            shapes = summarize(root)
+            cases = summarize(root)
             print(
-                f"Rebuilt results/ from {len(shapes)} measured shapes: "
+                f"Rebuilt results/ from {len(cases)} measured cases: "
                 f"{root / 'results' / 'README.md'}"
             )
             return 0

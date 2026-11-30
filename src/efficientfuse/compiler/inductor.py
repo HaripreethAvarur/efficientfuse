@@ -8,6 +8,9 @@ from typing import Any
 from efficientfuse.execution.buffers import InputContract, synchronize
 
 
+GEMM_KINDS = {"mm", "addmm", "bmm", "baddbmm", "matmul", "linear"}
+
+
 @dataclass(frozen=True)
 class CompilerConfig:
     """Fixed controlled policy. Explicit replay belongs only to graphs.py."""
@@ -43,15 +46,15 @@ class CompilerConfig:
         """Per-group options. Only fuse_epilogue differs between groups."""
         if self.gemm_backend != "fuse_epilogue":
             return dict(base)
-        import operator
-        import torch
+        from efficientfuse.graph.capture import SHAPE_ONLY, op_kind
 
-        targets = [
-            node.target
+        kinds = [
+            op_kind(node.target)
             for node in module.graph.nodes
-            if node.op in ("call_function", "call_method")
+            if node.op == "call_function" and op_kind(node.target) not in SHAPE_ONLY
         ]
-        has_gemm = any(t in (operator.matmul, torch.matmul, "matmul") for t in targets)
+        has_gemm = any(kind in GEMM_KINDS for kind in kinds)
+        targets = kinds
         if has_gemm and len(targets) > 1:
             return {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "TRITON"}
         return dict(base)

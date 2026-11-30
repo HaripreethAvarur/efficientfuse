@@ -19,7 +19,7 @@ from efficientfuse.partition.build import build_partition
 from efficientfuse.partition.enumerate import enumerate_partitions
 from efficientfuse.records import fingerprint, portable, write_summary_csv
 from efficientfuse.workloads.inputs import make_inputs
-from efficientfuse.workloads.registry import get_workload, get_workload_spec
+from efficientfuse.workloads.registry import get_definition, get_workload, get_workload_spec
 from .cache import DecisionCache, write_json_atomic
 from .candidates import combine_candidates
 from .identity import build_identity, stable_environment
@@ -105,15 +105,21 @@ class ExperimentContext:
         return tuple(candidates)
 
 
-def create_context(config, shape, *, exclusive_gpu=False):
-    config = config.for_shape(shape)
-    workload = get_workload(config.workload, n=shape[1])
+def create_context(config, case, *, exclusive_gpu=False):
+    """Build the workload for one case, capture it, and list every candidate to measure."""
+    config = config.for_case(case)
+    environment = environment_report(config.device, exclusive_gpu=exclusive_gpu)
+    if config.device != "cpu" and environment.get("status") == "unavailable":
+        raise RuntimeError(f"No usable GPU: {environment.get('reason')}")
+    definition = get_definition(config.workload)
+    workload = get_workload(config.workload, case, device=config.device)
     spec = replace(
-        get_workload_spec(config.workload, m=shape[0], n=shape[1], seed=config.seed),
+        get_workload_spec(config.workload, case, seed=config.seed),
         rtol=config.rtol,
         atol=config.atol,
     )
-    captured = capture_graph(workload)
+    inputs = make_inputs(spec, device=config.device)
+    captured = capture_graph(workload, inputs, stages=definition.stages)
     partitions = config.select_partitions(
         enumerate_partitions(captured.description, max_partitions=config.max_partitions)
     )
@@ -125,9 +131,10 @@ def create_context(config, shape, *, exclusive_gpu=False):
         }
     )
     candidates = combine_candidates(partitions, config.modes, experiment_key)
-    environment = environment_report(config.device, exclusive_gpu=exclusive_gpu)
     identity = build_identity(config, spec, captured.description, candidates, environment)
-    return ExperimentContext(config, workload, spec, captured, candidates, environment, identity)
+    return ExperimentContext(
+        config, workload, spec, captured, candidates, environment, identity, inputs
+    )
 
 
 def benchmark_context(context, output, *, validation=False, exclusive_gpu=False, progress=None):

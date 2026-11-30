@@ -19,13 +19,13 @@ from efficientfuse.partition.enumerate import enumerate_partitions
 from efficientfuse.records import load_report
 from tests.helpers import workload_w1
 from efficientfuse.workloads.inputs import make_inputs
-from tests.helpers import w1_spec
+from tests.helpers import capture_w1, w1_spec
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch") is not None, "Requires optional PyTorch")
 class CpuMeasurementTests(unittest.TestCase):
     def test_real_compiled_and_eager_measurement_roundtrip(self):
-        captured = capture_graph(workload_w1)
+        captured = capture_w1(3, 4)
         inputs = make_inputs(w1_spec(3, 4))
         partition = enumerate_partitions(captured.description)[0]
         candidates = [

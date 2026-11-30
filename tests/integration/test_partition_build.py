@@ -5,9 +5,8 @@ import unittest
 from efficientfuse.graph.capture import capture_graph
 from efficientfuse.partition.build import build_partition
 from efficientfuse.partition.enumerate import enumerate_partitions
-from tests.helpers import workload_w1
 from efficientfuse.workloads.inputs import make_inputs
-from tests.helpers import w1_spec
+from tests.helpers import capture_w1, w1_spec, workload_w1
 
 
 @unittest.skipUnless(
@@ -17,7 +16,7 @@ class PartitionBuildTests(unittest.TestCase):
     def test_residual_binding_and_changed_input_values(self):
         import torch
 
-        captured = capture_graph(workload_w1)
+        captured = capture_w1(3, 4)
         plans = {plan.id: plan for plan in enumerate_partitions(captured.description)}
         built = build_partition(captured, plans["p01"])
         self.assertEqual(built.groups[0].bindings.input_ids, ("input_0", "input_1"))
@@ -37,7 +36,7 @@ class PartitionBuildTests(unittest.TestCase):
             return torch.relu(x + bias) + bias
 
         inputs = {"x": torch.randn(2, 4), "bias": torch.randn(4)}
-        captured = capture_graph(reuse)
+        captured = capture_graph(reuse, inputs)
         for plan in enumerate_partitions(captured.description):
             built = build_partition(captured, plan)
             torch.testing.assert_close(built.run(inputs), reuse(**inputs))
@@ -51,27 +50,39 @@ class PartitionBuildTests(unittest.TestCase):
             return functional.relu(a, inplace=False) + 0.75
 
         inputs = {"x": torch.randn(2, 4), "bias": torch.randn(4)}
-        captured = capture_graph(kwargs)
+        captured = capture_graph(kwargs, inputs)
         for plan in enumerate_partitions(captured.description):
             torch.testing.assert_close(
                 build_partition(captured, plan).run(inputs), kwargs(**inputs)
             )
 
-    def test_reject_foreign_partition_and_stale_capture(self):
-        captured = capture_graph(workload_w1)
-        other = capture_graph(lambda x: x + 1)
+    def test_reject_foreign_partition(self):
+        import torch
+
+        captured = capture_w1()
+        other = capture_graph(lambda x: x + 1, {"x": torch.randn(3)})
         with self.assertRaisesRegex(ValueError, "different graph"):
             build_partition(captured, enumerate_partitions(other.description)[0])
-        plan = enumerate_partitions(captured.description)[0]
-        node = next(
-            node for node in captured.module.graph.nodes if node.name == captured.node_names["op_0"]
-        )
-        node.args = (node.args[0], 2)
-        with self.assertRaisesRegex(ValueError, "changed"):
-            build_partition(captured, plan)
+
+    def test_branches_export_every_value_later_groups_need(self):
+        import torch
+
+        def branches(x):
+            a, b = torch.relu(x), torch.sigmoid(x)
+            return a * b
+
+        inputs = {"x": torch.randn(2, 4)}
+        captured = capture_graph(branches, inputs)
+        plans = {plan.id: plan for plan in enumerate_partitions(captured.description)}
+        first = build_partition(captured, plans["p01"]).groups[0]
+        self.assertEqual(first.bindings.output_ids, ("op_0", "op_1"))
+        for plan in plans.values():
+            torch.testing.assert_close(
+                build_partition(captured, plan).run(inputs), branches(**inputs)
+            )
 
     def test_run_rejects_missing_or_extra_input(self):
-        captured = capture_graph(workload_w1)
+        captured = capture_w1()
         built = build_partition(captured, enumerate_partitions(captured.description)[0])
         inputs = make_inputs(w1_spec())
         with self.assertRaisesRegex(ValueError, "Expected inputs"):
@@ -80,7 +91,7 @@ class PartitionBuildTests(unittest.TestCase):
             built.run({**inputs, "extra": inputs["x"]})
 
     def test_building_leaves_original_graph_intact(self):
-        captured = capture_graph(workload_w1)
+        captured = capture_w1()
         before = str(captured.module.graph)
         for plan in enumerate_partitions(captured.description):
             build_partition(captured, plan)
