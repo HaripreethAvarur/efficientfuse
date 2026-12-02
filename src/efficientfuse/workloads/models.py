@@ -86,3 +86,21 @@ def sequence(**modules):
             return hidden_states
 
     return Sequence(OrderedDict(modules))
+
+
+def mlp_half(model_id, layer_path, *, auto_class="AutoModelForCausalLM"):
+    """The second half of a pre-norm decoder layer: h + mlp(post_attention_layernorm(h))."""
+    import torch
+
+    layer = _transformers_model(model_id, auto_class).get_submodule(layer_path)
+
+    class MlpHalf(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.post_attention_layernorm = copy.deepcopy(layer.post_attention_layernorm)
+            self.mlp = copy.deepcopy(layer.mlp)
+
+        def forward(self, hidden_states):
+            return hidden_states + self.mlp(self.post_attention_layernorm(hidden_states))
+
+    return MlpHalf()

@@ -691,13 +691,176 @@ Every candidate of every workload (first case) was compiled, captured as a CUDA 
 
 ---
 
-## Open issues (as of v10)
+## v11 — Statistical verdict planner and first real-world results (Hari)
+
+**Date:** 2026-12-01. **Author:** Haripreeth Avarur. **Commit:** this commit.
+
+### Why
+
+The first six real-world workloads (`qwen25_layer`, `gpt2_mlp`, `gpt2_block`, `t5_ffn`, `vit_layer`, `dinov2_layer`) mostly ended with the v10 planner reporting "inconclusive". Under default Inductor, matmuls (cuBLAS) and attention (SDPA) are extern kernels, so module-level cuts barely change the program: every grouping of these layers launches the same 9–10 kernels. The lowest-energy candidate then changed between the initial and validation passes because of noise. We needed a planner that says whether a method is better, by how much, and with what confidence. We also needed workloads where the grouping actually changes the generated kernels.
+
+### What we expected
+
+- Most layers would turn out as statistical ties, with full fusion enough.
+- Splits could win where full fusion makes the compiler do worse work:
+  - a slower fused Triton GEMM instead of cuBLAS;
+  - recomputing a prologue in every pass over a row that is too long to stay on chip.
+
+### What changed
+
+- **Verdict planner** (`planner/verdict.py`, no PyTorch). It pools both passes (initial and fresh validation; 5 energy rounds each). Candidates in the same round run back to back, so per-round energy ratios cancel slow drift. For each allowance:
+  - **Feasible:** pooled median runtime within (1 + allowance) × the fastest candidate's.
+  - **Split:** the best feasible partial or separate grouping.
+  - **Reference:** the best feasible full fusion in the same execution mode.
+  - **Verdict:** the split wins only if all of the following hold; otherwise full fusion is chosen ("tie: full fusion is enough"):
+    - it is the lowest-energy feasible candidate;
+    - the paired ratio Split / Reference is at most 0.99 (`MIN_EFFECT` = 1%);
+    - the 95% bootstrap interval is entirely below 1 (4000 resamples stratified by pass, seed 20261201);
+    - it is lower in each pass on its own.
+  - **Replay vs ordinary** is tested the same way for the chosen grouping.
+  - An allowance-free comparison (best split vs best full fusion) is always reported, even when the allowance rules one of them out.
+- **Reports** (`report.py`, `pipeline.py`). `selection.csv` gains `verdict`, `chosen`, `best_split`, `split_vs_full_pct` with its 95% interval, `replay_vs_ordinary_pct`, `replay_significant` and `passes`. The README section "Which method wins" gives each case's verdict per allowance. `energy_vs_full.png` shows the best split vs full fusion with its interval, colored by verdict.
+- **Three workloads where the grouping changes the kernels**, all with `gemm_backend="fuse_epilogue"` (see `docs/WORKLOADS.md`):
+  - `smollm2_17b_mlp` and `qwen25_15b_mlp`: RMSNorm + SwiGLU MLP + residual of the 1.7B/1.5B models, stages norm / gate_up / down / residual. They use the new `models.mlp_half`.
+  - `gemma2_sampling`: Gemma-2's final-logit soft-cap (30) and temperature softmax over the 256,000-token vocabulary.
+- **Tests.** There are 4 verdict unit tests (`tests/unit/test_verdict.py`), and `test_report.py` checks the new columns.
+
+### Problems / mistakes found
+
+#### Identical programs under default Inductor
+- **Symptom:** in the six default-compiler workloads, every grouping fell within about ±1% of full fusion, and the old planner reported inconclusive.
+- **Cause:** module-level cuts leave the extern GEMM and SDPA kernels unchanged, so there is nothing for the grouping to change.
+- **Fix:** the verdict planner reports these as statistical ties, with intervals, instead of inconclusive. The new workloads use the fused-GEMM setting, where grouping changes the code.
+
+#### Wrong stage boundary names for Gemma-2
+- **Symptom:** a stage boundary was not found.
+- **Cause:** the exported graph uses `_to_copy` and `softmax`, not `convert_element_type` or `amax`.
+- **Fix:** the stages are `@div`, `@_to_copy` and `@softmax`.
+
+### Probes (microbenchmarks, not results)
+
+Short 3-round scripts in `runs/probe/` (not committed) were used to find regimes worth a full pipeline run.
+- **Fused GEMM + GELU vs cuBLAS + separate GELU:** the fused Triton kernel was 2–35% better at every size tested (GPT-2 to Llama-3-8B shapes, M = 32 to 16384).
+- **Down projection + residual:** the split won at mid token counts (for example Qwen-1.5B M=1024, +23%), and full fusion won at M=32.
+- **Gemma-2 logit soft-cap:** the split won at 1 and 8 rows. For attention soft-capping, full fusion won by about 31%.
+
+### Results
+
+Setup: A40 (300 W cap), torch 2.15.0, bf16, both passes pooled. Numbers are the best split vs best full fusion in the same mode, with the 95% interval. The verdict was the same at 5%, 10% and 15% unless noted.
+
+| Workload | Case | Compiler | Verdict | Split vs full | Replay vs ordinary | Chosen vs eager |
+|---|---|---|---|---|---|---|
+| gpt2_mlp | decode_b32 | default | tie → full_replay | −1.1% [−2.4, +0.1] | **−69.0%** | −77.1% |
+| gpt2_mlp | prefill_b4_s512 | default | tie → full_replay | −0.3% [−1.1, +0.5] | −0.6% (n.s.) | −53.0% |
+| gpt2_block | prefill_b4_s512 | default | tie → full_replay | −0.9% [−1.8, −0.7] | −2.0% | −43.0% |
+| qwen25_layer | prefill_b4_s512 | default | tie → full_replay | −0.2% [−1.9, +1.3] | −1.6% | −30.3% |
+| t5_ffn | b8_s512 | default | tie → full_replay | −0.2% [−1.3, +1.5] | −4.5% | −61.7% |
+| vit_layer | b8 | default | tie → full_replay | −0.2% [−0.4, +0.5] | **−14.4%** | −26.8% |
+| vit_layer | b64 | default | tie → full_replay | −0.8% [−1.7, +0.4] | −1.0% (n.s.) | −2.2% |
+| dinov2_layer | b8 | default | tie → full_replay | +0.2% [−0.8, +1.0] | **−25.7%** | −38.6% |
+| dinov2_layer | b64 | default | tie → full_replay | +0.2% [−0.7, +1.9] | −1.6% | −9.0% |
+| gemma2_sampling | b1 | fuse_epilogue | **partial wins** `[softcap+temperature][softmax]_replay` | **−7.9% [−9.5, −7.5]** | **−82.2%** | −73.0% |
+| gemma2_sampling | b8 | fuse_epilogue | **partial wins** `[softcap][temperature+softmax]_replay` | **−8.7% [−9.2, −7.0]** | **−58.0%** | −70.0% |
+| gemma2_sampling | b32 | fuse_epilogue | **full fusion wins** | +12.1% [+10.7, +13.7] | −0.6% (n.s.) | −65.9% |
+| gemma2_sampling | b128 | fuse_epilogue | **full fusion wins** | +13.7% [+13.6, +16.2] | −1.6% (n.s.) | −66.8% |
+| smollm2_17b_mlp | t32 | fuse_epilogue | tie → full_replay | −0.8% [−1.8, +1.8] | −0.3% (n.s.) | −25.7% |
+| smollm2_17b_mlp | t256 | fuse_epilogue | **partial wins** `[norm+gate_up][down][residual]_replay` | **−3.3% [−3.7, −2.5]** | **−9.9%** | −27.2% |
+| smollm2_17b_mlp | t1024 | fuse_epilogue | tie → full_ordinary | −0.9% [−3.0, +1.2] | 0.0% (n.s.) | −22.4% |
+| qwen25_15b_mlp | t32 | fuse_epilogue | tie → full_replay | −0.3% [−1.3, +0.4] | −1.4% (n.s.) | −36.4% |
+| qwen25_15b_mlp | t256 | fuse_epilogue | tie → full_replay | −0.8% [−1.8, −0.2] | −0.7% (n.s.) | −27.6% |
+| qwen25_15b_mlp | t1024 | fuse_epilogue | **separate wins** `separate_ordinary` (at 5%: full fusion too slow) | **−6.8% [−8.4, −6.5]** | +0.5% (n.s.) | −24.2% |
+
+The files are in `results/<workload>/<case>/`, and the combined table is in `results/README.md`.
+
+### Findings
+
+- **The energy-optimal grouping depends on the operation and the input size.** The results show partial fusion winning, all-separate winning and full fusion winning, in three real-model workloads:
+  - **Gemma-2 sampling:** partial fusion wins at 1 and 8 rows (−8 to −9%), and full fusion wins at 32 and 128 rows (+12 to +14%).
+  - **SmolLM2-1.7B MLP:** a split wins at 256 tokens (−3.3%).
+  - **Qwen2.5-1.5B MLP:** running every op as its own kernel wins at 1024 tokens (−6.8%), because cuBLAS is faster than the fused Triton GEMM there.
+- **For typical layers under default Inductor, full fusion is enough.** All 9 default-compiler cases are ties within about ±1%.
+- **At small sizes the execution mode matters more than the grouping.** CUDA Graph replay saves 14–82% at decode or small batches and nothing significant at large sizes.
+- **Compilation gives the largest savings.** The chosen candidate uses 22–77% less energy than eager, and 2–9% less for vision at batch 64.
+- **Runtime allowances matter only below the power cap.** At the 300 W cap, energy ≈ power × runtime, so the fastest candidate is also the cheapest.
+
+### Open issues / next step
+
+- **Selection bias.** The three fused-GEMM workloads were chosen with probes. They show that such cases exist, not how common they are, and their savings (3–9%) are smaller than the probes suggested.
+- **Two compiler settings are in use.** Either rerun the default-compiler workloads with `fuse_epilogue`, or report the two settings as separate methods.
+- **Freeze the verdict rule** (1% effect, 95% interval, consistent in both passes) for all later runs. It was settled after seeing the first results.
+- **Remaining vision workloads** (`clip_vision_layer`, `resnet18_block`, `resnet50_bottleneck`, `mobilenetv2_block`, `efficientnet_mbconv`, `convnext_block`) are queued.
+
+---
+
+## v12 — Stages that let a split win, fused convolutions, and a screen (Hari)
+
+**Date:** 2026-12-02. **Author:** Haripreeth Avarur. **Commit:** this commit.
+
+### Why
+
+In v11, all six default-compiler layers (`qwen25_layer`, `gpt2_mlp`, `gpt2_block`, `t5_ffn`, `vit_layer`, `dinov2_layer`) were ties. Their stages were module-level (`norm | attention | norm | mlp`), so the whole MLP was one stage. Every grouping therefore compiled each matmul the same way, and no grouping could choose a different matmul implementation. The fused-GEMM workloads of v11 showed where a split can win: keep fc1 fused with its activation (Triton GEMM + epilogue), and leave fc2 alone on cuBLAS.
+
+### What we expected
+
+- **Transformer layers:** with stages `attn+norm | fc1 | act | fc2 | residual`, the grouping `[…][fc1+act][fc2][residual]` should beat both alternatives at some sizes:
+  - full fusion, which forces fc2 onto a Triton GEMM;
+  - fully separate, which loses the fc1 + activation fusion (2–35% in the v11 probe).
+- **Conv nets:** with the same policy for convolutions, partial groupings should win where some convolutions benefit from a fused epilogue (1×1) and others are faster alone on cuDNN (3×3, depthwise).
+
+### What changed
+
+- **`fuse_epilogue` covers convolutions** (`compiler/inductor.py`). A group holding a convolution and other operations compiles with `max_autotune_conv_backends="TRITON"`, so Inductor's Triton convolution template takes the epilogue (BatchNorm, ReLU, …). A convolution alone stays on cuDNN. This mirrors the GEMM rule; there is a new test in `tests/integration/test_new_workloads_cpu.py`.
+- **Twelve workloads** (`qwen25_layer` through `convnext_block`) use `fuse_epilogue`, with finer stages and new cases (see `docs/WORKLOADS.md`).
+  - **Transformer MLPs:** `attn+norm | fc1 | act | fc2 | residual`, or `attention | norm | gate_up | down | residual` for Qwen, and `norm+gate | act | up | down | residual` for T5.
+  - **ResNet-50:** the 3×3 conv is a stage of its own.
+  - **EfficientNet:** the depthwise conv is a stage of its own.
+  - **ConvNeXt:** `dwconv | norm+fc1 | act | fc2 | residual`.
+- **Screen** (`scripts/screen.py`, `scripts/screen_plan.json`, `scripts/screen.sh`). This is a quick search, not a result: CUDA Graph replay only, 3 rounds of 3 s, one pass. It measures every grouping of each variant at several sizes and applies the v11 verdict to that pass. Each workload's cases are its winning size from the screen plus one size where full fusion won or tied, to show the crossover.
+- **Work queue over several accounts** (`scripts/worker.sh`). Chains of GPU jobs per Slurm account claim the next workload from `runs/queue/order.txt` with an atomic `mkdir`, so 2–3 A40s run different workloads at once.
+- **Default-compiler results** for the six v11 workloads moved to `archive/results_default_compiler/`, so `results/` does not mix compiler settings. They remain in commit `aab2494`.
+
+### Screen findings (one short pass; the full pipeline runs decide)
+
+| Workload | Split wins (best split vs full fusion) | Full fusion wins or ties | Winning grouping |
+|---|---|---|---|
+| clip_vision_layer | b4: −11.4% | b32, b256 | `[attn+norm][fc1+act][fc2][residual]` |
+| vit_layer | b1: −7.6% | b8, b64 | `[attn+norm+fc1+act][fc2][residual]` |
+| gpt2_mlp | 32 tokens: −7.6%; 256 tokens: −6.7% | 1024 (+4.9%), 2048 (+2.6%) | `[c_fc+act][c_proj]` |
+| dinov2_layer | b1: −6.0% | b8, b64 | `[attn+norm][fc1+act][fc2][residual]` |
+| qwen25_layer | 256 tokens: −5.6% | 1024, 2048 tokens | `[attention][norm+gate_up][down][residual]` |
+| gpt2_block | 256 tokens: −3.6% | 1024, 2048 tokens | `[attn+norm][fc1+act][fc2][residual]` |
+| t5_ffn | 256 tokens: −2.2% (1024: −1.3%) | 4096 tokens (+1.4%) | `[norm+gate+act+up][down][residual]` |
+| resnet18_block | separate wins: b8 −32%, b32 −9.5%, b128 −4.4% | — | each op on its own |
+| resnet50_bottleneck | — | b8 (+5.1%), b32 (+13.6%) | full fusion |
+| mobilenetv2_block, efficientnet_mbconv, convnext_block | about −95% at every size (caveat below) | — | depthwise conv alone, the rest fused |
+
+### Problems / mistakes found
+
+#### Screen windows shorter than the energy meter allows
+- **Symptom:** the first screen job failed every case at once.
+- **Cause:** `MeasurementConfig` requires GPU energy windows of at least 3 s (NVML energy counter resolution), and the screen asked for 1 s.
+- **Fix:** 3 s windows.
+
+#### Depthwise convolutions make full fusion a strawman
+- **Symptom:** MobileNetV2, EfficientNet and ConvNeXt show splits about 20× cheaper than full fusion.
+- **Cause:** under full fusion, the depthwise conv goes to Inductor's generic Triton convolution template, which is very slow for depthwise.
+- **Decision:** keep these workloads and report the caveat. The direction (keep the depthwise conv on cuDNN) is real, but the size of the effect reflects a weak kernel rather than the cost of fusion. Inductor's own autotuning (ATEN + TRITON) would not choose that kernel.
+
+### Open issues / next step
+
+- **Full pipeline runs of the twelve workloads** (both passes, frozen verdict rule) are running through the work queue. Report what holds; screen margins may shrink, as the v11 probes did.
+- **Compare against Inductor max-autotune** (ATEN + TRITON, benchmark-driven epilogue fusion) as a strong full-fusion baseline. Without it, a reviewer can call the fused-GEMM rule a strawman.
+- **Workload selection.** Stages and sizes were chosen by screening: the claim is that these regimes exist, not how common they are.
+
+---
+
+## Open issues (as of v12)
 
 | # | Issue | Since | Notes |
 |---|---|---|---|
 | 1 | ~~Replay timings include per-call input copies~~ | v1 | **Closed in v8:** `python main.py` always uses `replay_input_refresh: on_change`. The archived runs from Hari and Bhargav's exp3–exp6 still include the copies. |
 | 2 | Two PyTorch versions in use (Hari 2.15.0+cu132; Bhargav and the team guide 2.10.0+cu128) | v1, v5 | Don't pool absolute numbers. Rerun on one version before the final report. |
-| 3 | Small-shape decisions are fragile (candidates within ~1–3%) | v1, v2, v5 | Several small-shape runs in v5 were also inconclusive. |
+| 3 | ~~Small-shape decisions are fragile (candidates within ~1–3%)~~ | v1, v2, v5 | **Addressed in v11:** the verdict planner reports differences below 1% or with an interval crossing zero as ties, and chooses full fusion. |
 | 4 | The sin/tanh fan-out screen is not planner-validated | v3 | Since v10, any operation and explicit stages are supported; what remains is writing the catalog file (stages: `y = E_k(x)`, sum, scale). |
 | 5 | ~~No cross-shape summary~~ | v2 | **Closed in v8:** `results/summary.csv`, `selections.csv`, and `energy_vs_full.png` are rebuilt after every run. |
 | 6 | ~~Experiment names clash~~ | v5 | **Closed in v8:** results are named by workload and shape, not by experiment number. |

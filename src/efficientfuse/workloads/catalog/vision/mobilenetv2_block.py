@@ -8,7 +8,7 @@ WORKLOAD = Workload(
     source="torchvision mobilenet_v2 (ImageNet): features.3",
     build=lambda batch: models.torchvision("mobilenet_v2", "features.3"),
     inputs=lambda batch: {"x": (batch, 24, 56, 56)},
-    cases={"b32": {"batch": 32}, "b128": {"batch": 128}},
+    cases={"b32": {"batch": 32}},
     stages=[
         ("expand_conv", "conv.0.0"),
         ("expand_bn+relu6", "conv.0.1"),
@@ -17,6 +17,7 @@ WORKLOAD = Workload(
         ("project+add", "conv.2"),
     ],
     dtype="bfloat16",
+    gemm_backend="fuse_epilogue",
     rtol=2e-2,
     atol=2e-2,
     check_case={"batch": 1},

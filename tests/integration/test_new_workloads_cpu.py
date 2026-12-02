@@ -85,6 +85,22 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(backends("[add+layer_norm][matmul][add#2+gelu]"), [None, None, None])
         self.assertEqual(backends("[add+layer_norm][matmul+add#2+gelu]"), [None, "TRITON"])
 
+    def test_fuse_epilogue_uses_triton_conv_only_for_conv_plus_epilogue_groups(self):
+        import torch
+        import torch.nn.functional as F
+
+        from efficientfuse.compiler.inductor import CompilerConfig
+
+        config = CompilerConfig(gemm_backend="fuse_epilogue")
+        base = {"triton.cudagraphs": False}
+        alone = torch.fx.symbolic_trace(lambda x, w: F.conv2d(x, w))
+        fused = torch.fx.symbolic_trace(lambda x, w: F.relu(F.conv2d(x, w)))
+        # A convolution alone keeps cuDNN; fused with its epilogue it needs the Triton template.
+        self.assertEqual(config.group_options(base, alone), base)
+        options = config.group_options(base, fused)
+        self.assertEqual(options["max_autotune_conv_backends"], "TRITON")
+        self.assertEqual(options["max_autotune_gemm_backends"], "TRITON")
+
     def test_compiled_fan_out_partitions_on_cpu(self):
         import torch
 

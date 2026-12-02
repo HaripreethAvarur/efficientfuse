@@ -145,8 +145,9 @@ def run(name, root, cases=None):
                 case_result = report.write_case(dest)
                 for row in case_result["selection"]:
                     say(
-                        f"best @ {row['allowance']}: {row['best'] or '-'}  "
-                        f"energy vs best full fusion: {row['energy_vs_best_full_pct']}%"
+                        f"@ {row['allowance']}: {row['verdict']} -> {row['chosen']}  "
+                        f"(best split vs full fusion: {row['split_vs_full_pct']}%, 95% CI "
+                        f"{row['split_ci_low_pct']}..{row['split_ci_high_pct']}%)"
                     )
                 say(f"results: {dest}")
             except Exception as error:  # one failed case must not stop the others

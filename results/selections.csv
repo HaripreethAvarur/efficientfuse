@@ -1,4 +1,61 @@
-workload,case,allowance,planner_status,best,category,same_in_both_passes,best_in_initial_pass,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct
-w1,256x1024,5%,validated,full_replay,full,yes,full_replay,full_replay,0.0,0.0,0.0
-w1,256x1024,10%,,full_replay,full,yes,full_replay,full_replay,0.0,0.0,0.0
-w1,256x1024,15%,,full_replay,full,yes,full_replay,full_replay,0.0,0.0,0.0
+workload,case,allowance,verdict,chosen,category,mode,best_split,split_vs_full_pct,split_ci_low_pct,split_ci_high_pct,replay_vs_ordinary_pct,replay_significant,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct,energy_vs_eager_pct,passes
+w1,256x1024,5%,full fusion wins,full_replay,full,replay,[add+relu][add#2]_replay,7.4,5.7,9.0,-67.8,yes,full_replay,0.0,0.0,0.0,-51.6,2
+w1,256x1024,10%,full fusion wins,full_replay,full,replay,[add+relu][add#2]_replay,7.4,5.7,9.0,-67.8,yes,full_replay,0.0,0.0,0.0,-51.6,2
+w1,256x1024,15%,full fusion wins,full_replay,full,replay,[add+relu][add#2]_replay,7.4,5.7,9.0,-67.8,yes,full_replay,0.0,0.0,0.0,-51.6,2
+gemma2_sampling,b1,5%,partial wins (full fusion too slow),[softcap+temperature][softmax]_replay,partial,replay,[softcap+temperature][softmax]_replay,-7.9,-9.5,-7.5,-82.2,yes,[softcap+temperature][softmax]_replay,0.0,0.0,-8.1,-73.0,2
+gemma2_sampling,b1,10%,partial wins,[softcap+temperature][softmax]_replay,partial,replay,[softcap+temperature][softmax]_replay,-7.9,-9.5,-7.5,-82.2,yes,[softcap+temperature][softmax]_replay,0.0,0.0,-8.1,-73.0,2
+gemma2_sampling,b1,15%,partial wins,[softcap+temperature][softmax]_replay,partial,replay,[softcap+temperature][softmax]_replay,-7.9,-9.5,-7.5,-82.2,yes,[softcap+temperature][softmax]_replay,0.0,0.0,-8.1,-73.0,2
+gemma2_sampling,b8,5%,partial wins,[softcap][temperature+softmax]_replay,partial,replay,[softcap][temperature+softmax]_replay,-8.7,-9.2,-7.0,-58.0,yes,full_replay,3.0,-8.3,-8.3,-70.0,2
+gemma2_sampling,b8,10%,partial wins,[softcap][temperature+softmax]_replay,partial,replay,[softcap][temperature+softmax]_replay,-8.7,-9.2,-7.0,-58.0,yes,full_replay,3.0,-8.3,-8.3,-70.0,2
+gemma2_sampling,b8,15%,partial wins,[softcap][temperature+softmax]_replay,partial,replay,[softcap][temperature+softmax]_replay,-8.7,-9.2,-7.0,-58.0,yes,full_replay,3.0,-8.3,-8.3,-70.0,2
+gemma2_sampling,b32,5%,full fusion wins,full_ordinary,full,ordinary,[softcap][temperature+softmax]_replay,12.1,10.7,13.7,-0.6,no,full_replay,2.6,-0.0,0.0,-65.9,2
+gemma2_sampling,b32,10%,full fusion wins,full_ordinary,full,ordinary,[softcap][temperature+softmax]_replay,12.1,10.7,13.7,-0.6,no,full_replay,2.6,-0.0,0.0,-65.9,2
+gemma2_sampling,b32,15%,full fusion wins,full_ordinary,full,ordinary,[softcap][temperature+softmax]_replay,12.1,10.7,13.7,-0.6,no,full_replay,2.6,-0.0,0.0,-65.9,2
+gemma2_sampling,b128,5%,full fusion wins,full_replay,full,replay,[softcap][temperature+softmax]_replay,13.7,13.6,16.2,-1.6,no,full_replay,0.0,0.0,0.0,-66.8,2
+gemma2_sampling,b128,10%,full fusion wins,full_replay,full,replay,[softcap][temperature+softmax]_replay,13.7,13.6,16.2,-1.6,no,full_replay,0.0,0.0,0.0,-66.8,2
+gemma2_sampling,b128,15%,full fusion wins,full_replay,full,replay,[softcap][temperature+softmax]_replay,13.7,13.6,16.2,-1.6,no,full_replay,0.0,0.0,0.0,-66.8,2
+gpt2_block,prefill_b4_s512,5%,tie: full fusion is enough,full_replay,full,replay,[ln_1+attention][ln_2+mlp]_replay,-0.9,-1.8,-0.7,-2.0,yes,[ln_1+attention][ln_2+mlp]_replay,1.1,1.6,0.0,-43.0,2
+gpt2_block,prefill_b4_s512,10%,tie: full fusion is enough,full_replay,full,replay,[ln_1+attention][ln_2+mlp]_replay,-0.9,-1.8,-0.7,-2.0,yes,[ln_1+attention][ln_2+mlp]_replay,1.1,1.6,0.0,-43.0,2
+gpt2_block,prefill_b4_s512,15%,tie: full fusion is enough,full_replay,full,replay,[ln_1+attention][ln_2+mlp]_replay,-0.9,-1.8,-0.7,-2.0,yes,[ln_1+attention][ln_2+mlp]_replay,1.1,1.6,0.0,-43.0,2
+gpt2_mlp,decode_b32,5%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
+gpt2_mlp,decode_b32,10%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
+gpt2_mlp,decode_b32,15%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
+gpt2_mlp,prefill_b4_s512,5%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-0.3,-1.1,0.5,-0.6,no,[c_fc+act][c_proj]_replay,0.0,0.7,0.0,-53.0,2
+gpt2_mlp,prefill_b4_s512,10%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-0.3,-1.1,0.5,-0.6,no,[c_fc+act][c_proj]_replay,0.0,0.7,0.0,-53.0,2
+gpt2_mlp,prefill_b4_s512,15%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-0.3,-1.1,0.5,-0.6,no,[c_fc+act][c_proj]_replay,0.0,0.7,0.0,-53.0,2
+qwen25_15b_mlp,t32,5%,tie: full fusion is enough,full_replay,full,replay,[norm][gate_up+down+residual]_replay,-0.3,-1.3,0.4,-1.4,no,[norm+gate_up][down+residual]_replay,0.1,-0.7,0.0,-36.4,2
+qwen25_15b_mlp,t32,10%,tie: full fusion is enough,full_replay,full,replay,[norm][gate_up+down+residual]_replay,-0.3,-1.3,0.4,-1.4,no,[norm+gate_up][down+residual]_replay,0.1,-0.7,0.0,-36.4,2
+qwen25_15b_mlp,t32,15%,tie: full fusion is enough,full_replay,full,replay,[norm][gate_up+down+residual]_replay,-0.3,-1.3,0.4,-1.4,no,[norm+gate_up][down+residual]_replay,0.1,-0.7,0.0,-36.4,2
+qwen25_15b_mlp,t256,5%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down][residual]_replay,-0.8,-1.8,-0.2,-0.7,no,separate_replay,1.2,0.4,0.0,-27.6,2
+qwen25_15b_mlp,t256,10%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down][residual]_replay,-0.8,-1.8,-0.2,-0.7,no,separate_replay,1.2,0.4,0.0,-27.6,2
+qwen25_15b_mlp,t256,15%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down][residual]_replay,-0.8,-1.8,-0.2,-0.7,no,separate_replay,1.2,0.4,0.0,-27.6,2
+qwen25_15b_mlp,t1024,5%,separate wins (full fusion too slow),separate_ordinary,separate,ordinary,separate_ordinary,-6.8,-8.4,-6.5,0.5,no,separate_replay,0.2,-1.3,-7.0,-24.2,2
+qwen25_15b_mlp,t1024,10%,separate wins,separate_ordinary,separate,ordinary,separate_ordinary,-6.8,-8.4,-6.5,0.5,no,separate_replay,0.2,-1.3,-7.0,-24.2,2
+qwen25_15b_mlp,t1024,15%,separate wins,separate_ordinary,separate,ordinary,separate_ordinary,-6.8,-8.4,-6.5,0.5,no,separate_replay,0.2,-1.3,-7.0,-24.2,2
+qwen25_layer,prefill_b4_s512,5%,tie: full fusion is enough,full_replay,full,replay,[attn_norm][attention][mlp_norm+mlp]_replay,-0.2,-1.9,1.3,-1.6,yes,[attn_norm+attention][mlp_norm+mlp]_replay,0.5,-0.2,0.0,-30.3,2
+qwen25_layer,prefill_b4_s512,10%,tie: full fusion is enough,full_replay,full,replay,[attn_norm][attention][mlp_norm+mlp]_replay,-0.2,-1.9,1.3,-1.6,yes,[attn_norm+attention][mlp_norm+mlp]_replay,0.5,-0.2,0.0,-30.3,2
+qwen25_layer,prefill_b4_s512,15%,tie: full fusion is enough,full_replay,full,replay,[attn_norm][attention][mlp_norm+mlp]_replay,-0.2,-1.9,1.3,-1.6,yes,[attn_norm+attention][mlp_norm+mlp]_replay,0.5,-0.2,0.0,-30.3,2
+smollm2_17b_mlp,t32,5%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down+residual]_replay,-0.8,-1.8,1.8,-0.3,no,[norm+gate_up][down+residual]_replay,0.1,1.2,0.6,-25.7,2
+smollm2_17b_mlp,t32,10%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down+residual]_replay,-0.8,-1.8,1.8,-0.3,no,[norm+gate_up][down+residual]_replay,0.1,1.2,0.6,-25.7,2
+smollm2_17b_mlp,t32,15%,tie: full fusion is enough,full_replay,full,replay,[norm+gate_up][down+residual]_replay,-0.8,-1.8,1.8,-0.3,no,[norm+gate_up][down+residual]_replay,0.1,1.2,0.6,-25.7,2
+smollm2_17b_mlp,t256,5%,partial wins,[norm+gate_up][down][residual]_replay,partial,replay,[norm+gate_up][down][residual]_replay,-3.3,-3.7,-2.5,-9.9,yes,[norm+gate_up][down][residual]_replay,0.0,0.0,-2.9,-27.2,2
+smollm2_17b_mlp,t256,10%,partial wins,[norm+gate_up][down][residual]_replay,partial,replay,[norm+gate_up][down][residual]_replay,-3.3,-3.7,-2.5,-9.9,yes,[norm+gate_up][down][residual]_replay,0.0,0.0,-2.9,-27.2,2
+smollm2_17b_mlp,t256,15%,partial wins,[norm+gate_up][down][residual]_replay,partial,replay,[norm+gate_up][down][residual]_replay,-3.3,-3.7,-2.5,-9.9,yes,[norm+gate_up][down][residual]_replay,0.0,0.0,-2.9,-27.2,2
+smollm2_17b_mlp,t1024,5%,tie: full fusion is enough,full_ordinary,full,ordinary,separate_ordinary,-0.9,-3.0,1.2,-0.0,no,separate_replay,1.0,0.2,0.0,-22.4,2
+smollm2_17b_mlp,t1024,10%,tie: full fusion is enough,full_ordinary,full,ordinary,separate_ordinary,-0.9,-3.0,1.2,-0.0,no,separate_replay,1.0,0.2,0.0,-22.4,2
+smollm2_17b_mlp,t1024,15%,tie: full fusion is enough,full_ordinary,full,ordinary,separate_ordinary,-0.9,-3.0,1.2,-0.0,no,separate_replay,1.0,0.2,0.0,-22.4,2
+t5_ffn,b8_s512,5%,tie: full fusion is enough,full_replay,full,replay,[norm+gate+up][down+residual]_replay,-0.2,-1.3,1.5,-4.5,yes,full_replay,0.0,0.0,0.0,-61.7,2
+t5_ffn,b8_s512,10%,tie: full fusion is enough,full_replay,full,replay,[norm+gate+up][down+residual]_replay,-0.2,-1.3,1.5,-4.5,yes,full_replay,0.0,0.0,0.0,-61.7,2
+t5_ffn,b8_s512,15%,tie: full fusion is enough,full_replay,full,replay,[norm+gate+up][down+residual]_replay,-0.2,-1.3,1.5,-4.5,yes,full_replay,0.0,0.0,0.0,-61.7,2
+dinov2_layer,b8,5%,tie: full fusion is enough,full_replay,full,replay,[norm1+attention][norm2+mlp]_replay,0.2,-0.8,1.0,-25.7,yes,full_replay,0.0,0.0,0.0,-38.6,2
+dinov2_layer,b8,10%,tie: full fusion is enough,full_replay,full,replay,[norm1+attention][norm2+mlp]_replay,0.2,-0.8,1.0,-25.7,yes,full_replay,0.0,0.0,0.0,-38.6,2
+dinov2_layer,b8,15%,tie: full fusion is enough,full_replay,full,replay,[norm1+attention][norm2+mlp]_replay,0.2,-0.8,1.0,-25.7,yes,full_replay,0.0,0.0,0.0,-38.6,2
+dinov2_layer,b64,5%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
+dinov2_layer,b64,10%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
+dinov2_layer,b64,15%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
+vit_layer,b8,5%,tie: full fusion is enough,full_replay,full,replay,separate_replay,-0.2,-0.4,0.5,-14.4,yes,[ln_before+attention+ln_after][mlp]_replay,0.3,0.1,0.0,-26.8,2
+vit_layer,b8,10%,tie: full fusion is enough,full_replay,full,replay,separate_replay,-0.2,-0.4,0.5,-14.4,yes,[ln_before+attention+ln_after][mlp]_replay,0.3,0.1,0.0,-26.8,2
+vit_layer,b8,15%,tie: full fusion is enough,full_replay,full,replay,separate_replay,-0.2,-0.4,0.5,-14.4,yes,[ln_before+attention+ln_after][mlp]_replay,0.3,0.1,0.0,-26.8,2
+vit_layer,b64,5%,tie: full fusion is enough,full_replay,full,replay,[ln_before+attention+ln_after][mlp]_replay,-0.8,-1.7,0.4,-1.0,no,full_replay,0.0,0.0,0.0,-2.2,2
+vit_layer,b64,10%,tie: full fusion is enough,full_replay,full,replay,[ln_before+attention+ln_after][mlp]_replay,-0.8,-1.7,0.4,-1.0,no,full_replay,0.0,0.0,0.0,-2.2,2
+vit_layer,b64,15%,tie: full fusion is enough,full_replay,full,replay,[ln_before+attention+ln_after][mlp]_replay,-0.8,-1.7,0.4,-1.0,no,full_replay,0.0,0.0,0.0,-2.2,2

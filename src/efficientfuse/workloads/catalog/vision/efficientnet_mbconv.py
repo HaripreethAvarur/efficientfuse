@@ -8,14 +8,16 @@ WORKLOAD = Workload(
     source="torchvision efficientnet_b0 (ImageNet): features.2.1",
     build=lambda batch: models.torchvision("efficientnet_b0", "features.2.1"),
     inputs=lambda batch: {"input": (batch, 24, 56, 56)},
-    cases={"b32": {"batch": 32}, "b128": {"batch": 128}},
+    cases={"b32": {"batch": 32}},
     stages=[
         ("expand", "block.0"),
-        ("depthwise", "block.1"),
+        ("dw_conv", "block.1.0"),
+        ("dw_bn+silu", "block.1.1"),
         ("squeeze_excite", "block.2"),
         ("project+add", "block.3"),
     ],
     dtype="bfloat16",
+    gemm_backend="fuse_epilogue",
     # Squeeze-excite rescales every pixel by a value computed from a bf16 mean, so compiled and
     # eager results differ more than elsewhere (relative L2 1.5e-2 measured); allow 3e-2.
     rtol=3e-2,
