@@ -56,7 +56,7 @@ class ReportTests(unittest.TestCase):
             # Fastest is full fusion at 100 us. Within 5%: first_pair (104 us, 40 uJ). Within 10% and 15%:
             # last_pair (107 us, 10 uJ). Best full fusion uses 80 uJ.
             self.assertEqual(
-                [r["best"] for r in selection],
+                [r["chosen"] for r in selection],
                 [
                     "[add+relu][add#2]_ordinary",
                     "[add][relu+add#2]_ordinary",
@@ -67,8 +67,8 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(
                 [r["energy_vs_best_full_pct"] for r in selection], ["-50.0", "-87.5", "-87.5"]
             )
-            self.assertEqual({r["same_in_both_passes"] for r in selection}, {"yes"})
-            self.assertEqual(selection[0]["planner_status"], "validated")
+            self.assertEqual({r["verdict"] for r in selection}, {"partial wins"})
+            self.assertEqual({r["passes"] for r in selection}, {"2"})
             rows = {r["candidate"]: r for r in read_csv(results / "summary.csv")}
             self.assertEqual(len(rows), 9)  # 4 groupings x 2 modes + eager
             self.assertEqual(
@@ -77,8 +77,9 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(rows["[add+relu][add#2]_ordinary"]["best_at_5pct"], "yes")
             self.assertEqual(rows["full_ordinary"]["category"], "full")
             readme = (results / "README.md").read_text()
-            self.assertIn("`[add+relu][add#2]_ordinary` (-50.0%)", readme)
-            self.assertIn("| w1 | [32x256](w1/32x256/) | validated |", readme)
+            self.assertIn(
+                "| w1 | [32x256](w1/32x256/) | **partial** `[add+relu][add#2]_ordinary` |", readme
+            )
             shape = results / "w1" / "32x256"
             self.assertTrue((shape / "summary.csv").exists() and (shape / "selection.csv").exists())
             if importlib.util.find_spec("matplotlib"):

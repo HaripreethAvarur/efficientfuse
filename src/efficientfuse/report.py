@@ -14,6 +14,7 @@ from pathlib import Path
 
 from efficientfuse.naming import grouping_name
 from efficientfuse.planner.select import select_report
+from efficientfuse.planner.verdict import MIN_EFFECT, decide
 from efficientfuse.records import load_report, summarize_candidate
 from efficientfuse.workloads.registry import get_definition, group_of, natural_key, workload_names
 
@@ -46,15 +47,22 @@ SELECTION_FIELDS = [
     "workload",
     "case",
     "allowance",
-    "planner_status",
-    "best",
+    "verdict",
+    "chosen",
     "category",
-    "same_in_both_passes",
-    "best_in_initial_pass",
+    "mode",
+    "best_split",
+    "split_vs_full_pct",
+    "split_ci_low_pct",
+    "split_ci_high_pct",
+    "replay_vs_ordinary_pct",
+    "replay_significant",
     "fastest",
     "slowdown_vs_fastest_pct",
     "energy_vs_fastest_pct",
     "energy_vs_best_full_pct",
+    "energy_vs_eager_pct",
+    "passes",
 ]
 COLORS = {"full": "#257de0", "partial": "#f47230", "separate": "#00b894", "eager": "#8a8985"}
 ALLOWANCE_COLORS = ("#84b9f3", "#257de0", "#0f4a96")
@@ -171,31 +179,39 @@ def measure(report):
     return values
 
 
+def _pct(ratio):
+    return round((ratio - 1) * 100, 1) if ratio else ""
+
+
 def load_case(case_dir):
     """Everything derived for one workload and case.
 
-    The final pass is the fresh validation run when it is usable, else the initial run.
+    The verdict (planner/verdict.py) pools every complete measurement pass; tables and plots
+    show the final pass (the fresh validation run when it is complete, else the initial run).
     """
     case_dir = Path(case_dir)
     raw = case_dir / "raw"
-    decision = json.loads((raw / "decision.json").read_text())
     reports = {
         name: load_report(raw / f"{name}.json")
         for name in ("initial", "validation")
         if (raw / f"{name}.json").exists()
     }
-    picks = {name: choices(report) for name, report in reports.items()}
-    final = "validation" if picks.get("validation", ("",))[0] == "selected" else "initial"
-    problem = None if picks[final][0] == "selected" else f"{picks[final][0]}: {picks[final][2]}"
+    checks = {name: choices(report) for name, report in reports.items()}
+    usable = [name for name in reports if checks[name][0] == "selected"]
+    final = usable[-1] if usable else next(iter(reports))
+    problem = None if usable else f"{checks[final][0]}: {checks[final][2]}"
     report = reports[final]
     info = describe(report)
+    values = measure(report)
+    verdicts = decide([reports[n] for n in usable], info, TOLERANCES) if usable else []
+    picks = {v["tolerance"]: (v["fastest"], v["chosen"]) for v in verdicts}
     rows = []
     for name, rep in reports.items():
-        values, chosen = measure(rep), picks[name][1]
+        pass_values = measure(rep)
         full = {info[c]["mode"]: c for c in info if info[c]["category"] == "full"}
         for cid, d in info.items():
-            v = values[cid]
-            ref = values.get(full.get(d["mode"]), {})
+            v = pass_values[cid]
+            ref = pass_values.get(full.get(d["mode"]), {})
             seconds, joules = v["seconds"], v["joules"]
             row = {
                 "workload": report["metadata"]["workload"]["name"],
@@ -221,61 +237,54 @@ def load_case(case_dir):
             }
             for tolerance in TOLERANCES:
                 row[f"best_at_{round(tolerance * 100)}pct"] = (
-                    "yes" if chosen.get(tolerance, (None, None))[1] == cid else ""
+                    "yes" if picks.get(tolerance, (None, None))[1] == cid else ""
                 )
             rows.append(row)
-    values = measure(report)
-    best_full = min(
-        (
-            values[c]["joules"]
-            for c in info
-            if info[c]["category"] == "full" and values[c]["joules"]
-        ),
-        default=None,
-    )
     selection = []
-    for tolerance in TOLERANCES:
-        fastest, chosen = picks[final][1].get(tolerance, (None, None))
-        initial = picks.get("initial", ("", {}, None))[1].get(tolerance, (None, None))[1]
-        row = {
-            "workload": report["metadata"]["workload"]["name"],
-            "case": case_dir.name,
-            "allowance": pct(tolerance),
-            "planner_status": decision.get("status", "") if tolerance == TOLERANCES[0] else "",
-            "best": info[chosen]["candidate"] if chosen else "",
-            "category": info[chosen]["category"] if chosen else "",
-            "same_in_both_passes": ("yes" if initial == chosen else "no")
-            if len(reports) == 2 and chosen
-            else "",
-            "best_in_initial_pass": info[initial]["candidate"] if initial else "",
-            "fastest": info[fastest]["candidate"] if fastest else "",
-            "slowdown_vs_fastest_pct": "",
-            "energy_vs_fastest_pct": "",
-            "energy_vs_best_full_pct": "",
-        }
-        if chosen:
-            c, f = values[chosen], values[fastest]
-            row.update(
-                slowdown_vs_fastest_pct=round((c["seconds"] / f["seconds"] - 1) * 100, 1),
-                energy_vs_fastest_pct=round((c["joules"] / f["joules"] - 1) * 100, 1),
-                energy_vs_best_full_pct=round((c["joules"] / best_full - 1) * 100, 1)
-                if best_full
+    for v in verdicts:
+        seconds, joules, chosen, fastest = v["seconds"], v["joules"], v["chosen"], v["fastest"]
+        fulls = [c for c in joules if info[c]["category"] == "full"]
+        best_full = min((joules[c] for c in fulls), default=None)
+        split = v["split"] if v["ratio"] else v["overall"]["split"]
+        ratio = (v["ratio"] if v["ratio"] else v["overall"]["ratio"]) or {}
+        mode_ratio = v["replay_vs_ordinary"] or {}
+        selection.append(
+            {
+                "workload": report["metadata"]["workload"]["name"],
+                "case": case_dir.name,
+                "allowance": pct(v["tolerance"]),
+                "verdict": v["verdict"],
+                "chosen": info[chosen]["candidate"],
+                "category": info[chosen]["category"],
+                "mode": info[chosen]["mode"],
+                "best_split": info[split]["candidate"] if split else "",
+                "split_vs_full_pct": _pct(ratio.get("median")),
+                "split_ci_low_pct": _pct(ratio.get("low")),
+                "split_ci_high_pct": _pct(ratio.get("high")),
+                "replay_vs_ordinary_pct": _pct(mode_ratio.get("median")),
+                "replay_significant": "yes" if v["replay_significant"] else "no",
+                "fastest": info[fastest]["candidate"],
+                "slowdown_vs_fastest_pct": _pct(seconds[chosen] / seconds[fastest]),
+                "energy_vs_fastest_pct": _pct(joules[chosen] / joules[fastest]),
+                "energy_vs_best_full_pct": _pct(joules[chosen] / best_full) if best_full else "",
+                "energy_vs_eager_pct": _pct(joules[chosen] / joules["eager_launch"])
+                if "eager_launch" in joules
                 else "",
-            )
-        selection.append(row)
+                "passes": len(usable),
+            }
+        )
     environment = report["environment"]
     return {
         "workload": report["metadata"]["workload"]["name"],
         "case": case_dir.name,
         "dir": case_dir,
-        "status": decision.get("status", ""),
         "final_pass": final,
         "problem": problem,
         "rows": rows,
         "selection": selection,
         "values": values,
         "info": info,
-        "picks": picks[final][1],
+        "picks": picks,
         "measured": report.get("created_utc", "")[:10],
         "software": (
             f"{environment['device'].get('name', 'GPU')}, "
@@ -398,7 +407,7 @@ def plot_case(case, path):
             color=INK,
             mfc="none",
             markersize=14,
-            label="chosen grouping",
+            label="planner choice",
         ),
     ]
     axis.legend(handles=handles, fontsize=8, frameon=False, loc="best")
@@ -406,12 +415,15 @@ def plot_case(case, path):
     axis.set_xlabel("Runtime per call (µs, median and range)", color=INK)
     axis.set_ylabel("GPU energy per call (mJ, median and range)", color=INK)
     chosen = (
-        " · ".join(f"{pct(t)}: {info[c]['candidate']}" for t, (_, c) in picks.items())
+        " · ".join(
+            f"{row['allowance']}: {row['chosen']} ({row['verdict'].split(':')[0]})"
+            for row in case["selection"]
+        )
         or "none selected"
     )
     axis.set_title(
         f"{case['workload']} {case['case']}: runtime vs energy ({case['final_pass']} pass)\n"
-        f"Lowest energy within the runtime allowance: {chosen}",
+        f"Planner choice: {chosen}",
         fontsize=10,
         color=INK,
     )
@@ -420,41 +432,61 @@ def plot_case(case, path):
 
 
 def plot_index(cases, path):
-    """One row per workload case: energy of the chosen grouping relative to full fusion."""
+    """One row per workload case: best split's energy vs full fusion, with its 95% interval."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
 
-    cases = [c for c in cases if any(r["energy_vs_best_full_pct"] != "" for r in c["selection"])]
-    if not cases:
+    rows = [
+        (c, c["selection"][0])
+        for c in cases
+        if c["selection"] and c["selection"][0]["split_vs_full_pct"] != ""
+    ]
+    if not rows:
         return False
-    height = 0.8 / len(TOLERANCES)
-    figure, axis = plt.subplots(figsize=(9, 1.2 + 0.42 * len(cases)), layout="constrained")
-    values = []
-    for ci, case in enumerate(cases):
-        for ti, (row, color) in enumerate(zip(case["selection"], ALLOWANCE_COLORS)):
-            if row["energy_vs_best_full_pct"] == "":
-                continue
-            value = 1 + row["energy_vs_best_full_pct"] / 100
-            values.append(value)
-            y = ci + (ti - (len(TOLERANCES) - 1) / 2) * height
-            axis.barh(y, value, height=height - 0.03, color=color, edgecolor="white", linewidth=1,
-                      label=f"best @ {row['allowance']}" if ci == 0 else None)  # fmt: skip
-            if abs(value - 1) >= 0.02:
-                axis.annotate(f"{value:.2f}", (value, y), xytext=(3, 0), textcoords="offset points",
-                              va="center", fontsize=7, color=MUTED)  # fmt: skip
-    axis.axvline(1, color=INK, linewidth=1)
-    axis.set_xlim(0, max(1.25, max(values) * 1.1))
-    axis.set_yticks(range(len(cases)), [f"{c['workload']} · {c['case']}" for c in cases],
+    figure, axis = plt.subplots(figsize=(9, 1.4 + 0.4 * len(rows)), layout="constrained")
+    for y, (case, row) in enumerate(rows):
+        value = row["split_vs_full_pct"]
+        low, high = row["split_ci_low_pct"], row["split_ci_high_pct"]
+        verdict = row["verdict"]
+        if verdict.startswith("partial"):
+            color = COLORS["partial"]
+        elif verdict.startswith("separate"):
+            color = COLORS["separate"]
+        elif verdict.startswith("full"):
+            color = COLORS["full"]
+        else:
+            color = COLORS["eager"]
+        axis.plot([low, high], [y, y], color=color, linewidth=2, solid_capstyle="round", zorder=2)
+        axis.plot(value, y, "o", color=color, markersize=8, zorder=3)
+        axis.annotate(f"{value:+.1f}%", (high, y), xytext=(6, 0), textcoords="offset points",
+                      va="center", fontsize=7, color=MUTED)  # fmt: skip
+    axis.axvline(0, color=INK, linewidth=1, zorder=1)
+    axis.set_yticks(range(len(rows)), [f"{c['workload']} · {c['case']}" for c, _ in rows],
                     fontsize=8, color=INK)  # fmt: skip
     axis.invert_yaxis()
-    axis.set_xlabel("Energy of best grouping ÷ best full fusion", color=INK)
-    axis.set_title("Left of 1.0: a split saves energy over full fusion. At 1.0: full fusion wins.",
+    axis.set_xlabel(
+        f"Energy of the best split vs best full fusion (%, median and 95% interval, "
+        f"{rows[0][1]['allowance']} allowance)",
+        color=INK,
+    )
+    axis.set_title("Left of 0: a split saves energy. Right of 0: full fusion is better.",
                    fontsize=10, color=INK)  # fmt: skip
+    handles = [
+        Line2D([], [], marker="o", color=COLORS[key], label=label, markersize=7)
+        for key, label in (
+            ("partial", "partial wins"),
+            ("separate", "separate wins"),
+            ("full", "full fusion wins"),
+            ("eager", "tie (not significant)"),
+        )
+    ]
+    axis.legend(handles=handles, fontsize=8, frameon=False, ncols=4, loc="lower center",
+                bbox_to_anchor=(0.5, 1.06))  # fmt: skip
     _style(axis)
     axis.grid(axis="y", visible=False)
-    axis.legend(fontsize=8, frameon=False, ncols=len(TOLERANCES), loc="lower right")
     figure.savefig(path, dpi=150)
     plt.close(figure)
     return True
@@ -478,14 +510,28 @@ def case_dirs(results):
     return sorted(found, key=lambda d: (order.get(d.parent.name, len(order)), natural_key(d.name)))
 
 
-def _cell(row, problem=None):
-    if not row["best"]:
-        return f"— ({problem.split(':')[0]})" if problem else "—"
-    flag = "" if row["same_in_both_passes"] != "no" else " *"
-    saving = (
-        f" ({row['energy_vs_best_full_pct']:+.1f}%)" if row["energy_vs_best_full_pct"] != "" else ""
+def _cell(row):
+    """One README cell: the verdict and the method it chooses."""
+    verdict = row["verdict"]
+    if verdict.startswith("tie"):
+        return f"tie → `{row['chosen']}`"
+    return f"**{verdict.replace(' wins', '')}** `{row['chosen']}`"
+
+
+def _split_cell(row):
+    if row["split_vs_full_pct"] == "":
+        return "—"
+    return (
+        f"{row['split_vs_full_pct']:+.1f}% "
+        f"[{row['split_ci_low_pct']:+.1f}, {row['split_ci_high_pct']:+.1f}]"
     )
-    return f"`{row['best']}`{saving}{flag}"
+
+
+def _replay_cell(row):
+    if row["replay_vs_ordinary_pct"] == "":
+        return "—"
+    mark = " (significant)" if row["replay_significant"] == "yes" else ""
+    return f"{row['replay_vs_ordinary_pct']:+.1f}%{mark}"
 
 
 def write_index(results):
@@ -526,32 +572,44 @@ def write_index(results):
         group = group_of(name) + (" (pipeline test)" if group_of(name) == "baselines" else "")
         cells = [name, group, definition.formula, definition.source or "—", definition.why]
         lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + f" | {done} |")
-    allowances = " | ".join(f"Best @ {pct(t)}" for t in TOLERANCES)
+    allowances = " | ".join(f"@ {pct(t)}" for t in TOLERANCES)
     lines += [
         "",
-        "## Which grouping wins",
+        "## Which method wins",
         "",
-        "Best @ X% = the lowest-energy grouping whose runtime is within X% of the fastest "
-        "grouping. The % in brackets is "
-        "its energy relative to the best full-fusion candidate "
-        "(negative means splitting saves energy). "
-        "`*` means the first measurement pass picked something else. "
-        "Planner status `validated` means a fresh second "
-        f"run picked the same grouping at {pct(TOLERANCES[0])}.",
+        "For each allowance, the planner considers every candidate whose runtime is within X% "
+        "of the fastest and picks the one with the least GPU energy, using both measurement "
+        "passes together. A split (partial grouping or separate) wins only if it uses "
+        "significantly less energy than the best full fusion in the same execution mode: at "
+        f"least {round(MIN_EFFECT * 100)}% less, with the whole 95% confidence interval below "
+        "zero, and lower in each pass on its own. Otherwise full fusion is chosen "
+        "(`tie` means a split was lowest but not significantly). "
+        "*Best split vs full* gives the lowest-energy split's energy change against full fusion "
+        "with its 95% interval at the first allowance; *Replay vs ordinary* gives CUDA Graph "
+        "replay against ordinary launch of the chosen grouping.",
         "",
-        f"| Workload | Case | Planner @ {pct(TOLERANCES[0])} | {allowances} |",
-        "|---|---|---|" + "---|" * len(TOLERANCES),
+        f"| Workload | Case | {allowances} | Best split vs full | Replay vs ordinary |",
+        "|---|---|" + "---|" * len(TOLERANCES) + "---|---|",
     ]
     for s in cases:
-        cells = " | ".join(_cell(r, s["problem"]) for r in s["selection"])
+        if not s["selection"]:
+            problem = (s["problem"] or "no data").split(":")[0]
+            lines.append(
+                f"| {s['workload']} | [{s['case']}]({s['workload']}/{s['case']}/) | "
+                + " | ".join(["—"] * len(TOLERANCES))
+                + f" | {problem} | — |"
+            )
+            continue
+        cells = " | ".join(_cell(r) for r in s["selection"])
+        first = s["selection"][0]
         lines.append(
             f"| {s['workload']} | [{s['case']}]({s['workload']}/{s['case']}/) "
-            f"| {s['status']} | {cells} |"
+            f"| {cells} | {_split_cell(first)} | {_replay_cell(first)} |"
         )
     if not cases:
-        lines.append("| — | — | — |" + " — |" * len(TOLERANCES))
+        lines.append("| — | — |" + " — |" * len(TOLERANCES) + " — | — |")
     if has_plot:
-        lines += ["", "![Energy of the best grouping vs full fusion](energy_vs_full.png)"]
+        lines += ["", "![Best split vs full fusion, with 95% intervals](energy_vs_full.png)"]
     software = sorted({s["software"] for s in cases})
     lines += [
         "",
@@ -562,8 +620,9 @@ def write_index(results):
         "(average power); `*_vs_full` = ratio to full fusion in the same execution mode "
         "(below 1 is better); `edp` = energy × runtime; `kernels` = kernel "
         "launches per call; `best_at_*` marks the chosen grouping.",
-        "- `selections.csv`: the chosen grouping at each allowance, with its slowdown and "
-        "energy change.",
+        "- `selections.csv`: the verdict at each allowance: chosen method, best split and its "
+        "energy change vs full fusion with 95% interval, replay vs ordinary, slowdown and "
+        "energy change vs the fastest and vs eager.",
         "- `<workload>/<case>/`: the same tables for one case (both passes), "
         "`runtime_vs_energy.png`, and `raw/` "
         "planner evidence.",

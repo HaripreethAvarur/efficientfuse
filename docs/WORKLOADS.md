@@ -22,15 +22,20 @@ When the job finishes, `results/bert_layer/<case>/` and `results/README.md` are 
 | Workload | Model and layer | Stages (grouping boundaries) | Cases | Candidates per case | GPU time | Run by |
 |---|---|---|---|---|---|---|
 | `bert_layer` | google-bert/bert-base-uncased: encoder.layer.0 | attention, attn_out+norm, ffn_up+gelu, ffn_down+norm | b8_s128, b32_s512 | 17 | 58 min | |
+| `gemma2_sampling` | google/gemma-2-2b: final_logit_softcapping + sampling softmax (256,000-token vocabulary) | softcap, temperature, softmax | b1, b8, b32, b128 | 9 | 57 min | |
 | `gpt2_block` | openai-community/gpt2: h.0 | ln_1, attention, ln_2, mlp | prefill_b4_s512 | 17 | 29 min | |
 | `gpt2_mlp` | openai-community/gpt2: h.0.mlp | c_fc, act, c_proj | decode_b32, prefill_b4_s512 | 9 | 31 min | |
+| `qwen25_15b_mlp` | Qwen/Qwen2.5-1.5B: model.layers.0 (post_attention_layernorm + mlp + residual) | norm, gate_up, down, residual | t32, t256, t1024 | 17 | 83 min | |
 | `qwen25_layer` | Qwen/Qwen2.5-0.5B: model.layers.0 | attn_norm, attention, mlp_norm, mlp | prefill_b4_s512 | 17 | 29 min | |
 | `qwen25_mlp` | Qwen/Qwen2.5-0.5B: model.layers.0.mlp | gate_proj, act_fn, up_proj, mul, down_proj | decode_b32, prefill_b4_s512 | 33 | 112 min | |
+| `smollm2_17b_mlp` | HuggingFaceTB/SmolLM2-1.7B: model.layers.0 (post_attention_layernorm + mlp + residual) | norm, gate_up, down, residual | t32, t256, t1024 | 17 | 81 min | |
 | `smollm2_attention` | HuggingFaceTB/SmolLM2-135M: model.layers.0.self_attn | qkv_proj, rope, attention, o_proj | prefill_b4_s512, prefill_b1_s2048 | 17 | 58 min | |
 | `smollm2_head` | HuggingFaceTB/SmolLM2-135M: model.norm + lm_head | norm, lm_head | decode_b1, decode_b32 | 5 | 17 min | |
 | `smollm2_layer` | HuggingFaceTB/SmolLM2-135M: model.layers.0 | attn_norm, attention, mlp_norm, mlp | prefill_b4_s512 | 17 | 29 min | |
 | `smollm2_mlp` | HuggingFaceTB/SmolLM2-135M: model.layers.0.mlp | gate_proj, act_fn, up_proj, mul, down_proj | decode_b32, prefill_b4_s512 | 33 | 112 min | |
 | `t5_ffn` | google/flan-t5-small: encoder.block.0.layer.1 | norm, gate, up, down+residual | b8_s512 | 17 | 29 min | |
+
+`gemma2_sampling`, `qwen25_15b_mlp` and `smollm2_17b_mlp` (added in v11) use `gemm_backend="fuse_epilogue"`: a group that holds a GEMM and other operations compiles the GEMM as a Triton template with those operations fused in; a GEMM alone stays on cuBLAS. All other workloads use the default Inductor settings.
 
 ## Vision models
 
