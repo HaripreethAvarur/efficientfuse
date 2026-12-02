@@ -54,17 +54,17 @@ When the job finishes, `results/bert_layer/<case>/` and `results/README.md` are 
 
 | Workload | Model and layer | Stages (grouping boundaries) | Cases | Candidates per case | GPU time | Run by |
 |---|---|---|---|---|---|---|
-| `whisper_encoder_layer` | openai/whisper-tiny: encoder.layers.0 | attn_norm, attention, mlp_norm, fc1+gelu, fc2+residual | b1, b8 | 33 | 112 min | |
+| `whisper_encoder_layer` | openai/whisper-tiny: encoder.layers.0 | attn_norm, attention, mlp_norm, fc1+gelu, fc2+residual | b1, b8 | 33 | 112 min | Bhargav |
 
 ## Diffusion (image generation)
 
 | Workload | Model and layer | Stages (grouping boundaries) | Cases | Candidates per case | GPU time | Run by |
 |---|---|---|---|---|---|---|
-| `ddpm_attention` | google/ddpm-cifar10-32: down_blocks.1.attentions.0 | group_norm, qkv_proj, attention, out_proj+residual | b16, b128 | 17 | 58 min | |
-| `ddpm_resblock` | google/ddpm-cifar10-32: down_blocks.1.resnets.0 | norm1+silu, conv1+temb, norm2+silu, conv2, shortcut+add | b16, b128 | 33 | 112 min | |
-| `ddpm_unet` | google/ddpm-cifar10-32: UNet2DModel | embed+conv_in, down, mid, up_low_res, up_high_res+out | b16, b128 | 33 | 112 min | |
-| `sd_vae_attention` | stabilityai/sd-vae-ft-mse: decoder.mid_block.attentions.0 | group_norm, qkv_proj, attention, out_proj+residual | b1, b4 | 17 | 58 min | |
-| `sd_vae_resblock` | stabilityai/sd-vae-ft-mse: decoder.up_blocks.0.resnets.0 | norm1+silu, conv1, norm2+silu, conv2+add | b1, b4 | 17 | 58 min | |
+| `ddpm_attention` | google/ddpm-cifar10-32: down_blocks.1.attentions.0 | group_norm, qkv_proj, attention, out_proj+residual | b16, b128 | 17 | 58 min | Bhargav |
+| `ddpm_resblock` | google/ddpm-cifar10-32: down_blocks.1.resnets.0 | norm1+silu, conv1+temb, norm2+silu, conv2, shortcut+add | b16, b128 | 33 | 112 min | Bhargav |
+| `ddpm_unet` | google/ddpm-cifar10-32: UNet2DModel | embed+conv_in, down, mid, up_low_res, up_high_res+out | b16, b128 | 33 | 112 min | Bhargav |
+| `sd_vae_attention` | stabilityai/sd-vae-ft-mse: decoder.mid_block.attentions.0 | group_norm, qkv_proj, attention, out_proj+residual | b1, b4 | 17 | 58 min | Bhargav |
+| `sd_vae_resblock` | stabilityai/sd-vae-ft-mse: decoder.up_blocks.0.resnets.0 | norm1+silu, conv1, norm2+silu, conv2+add | b1, b4 | 17 | 58 min | Bhargav |
 
 ## Baselines (pipeline tests, not part of the study)
 
