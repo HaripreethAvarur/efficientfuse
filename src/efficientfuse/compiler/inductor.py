@@ -9,6 +9,7 @@ from efficientfuse.execution.buffers import InputContract, synchronize
 
 
 GEMM_KINDS = {"mm", "addmm", "bmm", "baddbmm", "matmul", "linear"}
+CONV_KINDS = {"convolution", "conv1d", "conv2d", "conv3d"}
 
 
 @dataclass(frozen=True)
@@ -17,8 +18,9 @@ class CompilerConfig:
 
     artifact_dir: str | None = None
     # default (cuBLAS), autotune (cuBLAS vs Triton), triton (Triton only), or fuse_epilogue:
-    # a group that fuses a GEMM with other operations uses a Triton GEMM (needed to fuse the
-    # epilogue into it); a group holding only the GEMM keeps cuBLAS.
+    # a group that fuses a GEMM or convolution with other operations uses a Triton GEMM or
+    # convolution template (needed to fuse the neighbouring operations into it); a group holding
+    # only the GEMM or convolution keeps cuBLAS or cuDNN.
     gemm_backend: str = "default"
 
     def options(self, available_options) -> dict:
@@ -54,10 +56,15 @@ class CompilerConfig:
             if node.op == "call_function" and op_kind(node.target) not in SHAPE_ONLY
         ]
         has_gemm = any(kind in GEMM_KINDS for kind in kinds)
-        targets = kinds
-        if has_gemm and len(targets) > 1:
-            return {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "TRITON"}
-        return dict(base)
+        has_conv = any(kind in CONV_KINDS for kind in kinds)
+        if not (has_gemm or has_conv) or len(kinds) == 1:
+            return dict(base)
+        options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "TRITON"}
+        if has_conv:
+            # Without ATEN, Inductor uses its Triton convolution template where it applies
+            # (and falls back to cuDNN where no template applies).
+            options["max_autotune_conv_backends"] = "TRITON"
+        return options
 
 
 @dataclass

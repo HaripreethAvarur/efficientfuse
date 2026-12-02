@@ -792,7 +792,69 @@ The files are in `results/<workload>/<case>/`, and the combined table is in `res
 
 ---
 
-## Open issues (as of v11)
+## v12 — Stages that let a split win, fused convolutions, and a screen (Hari)
+
+**Date:** 2026-12-02. **Author:** Haripreeth Avarur. **Commit:** this commit.
+
+### Why
+
+In v11, all six default-compiler layers (`qwen25_layer`, `gpt2_mlp`, `gpt2_block`, `t5_ffn`, `vit_layer`, `dinov2_layer`) were ties. Their stages were module-level (`norm | attention | norm | mlp`), so the whole MLP was one stage. Every grouping therefore compiled each matmul the same way, and no grouping could choose a different matmul implementation. The fused-GEMM workloads of v11 showed where a split can win: keep fc1 fused with its activation (Triton GEMM + epilogue), and leave fc2 alone on cuBLAS.
+
+### What we expected
+
+- **Transformer layers:** with stages `attn+norm | fc1 | act | fc2 | residual`, the grouping `[…][fc1+act][fc2][residual]` should beat both alternatives at some sizes:
+  - full fusion, which forces fc2 onto a Triton GEMM;
+  - fully separate, which loses the fc1 + activation fusion (2–35% in the v11 probe).
+- **Conv nets:** with the same policy for convolutions, partial groupings should win where some convolutions benefit from a fused epilogue (1×1) and others are faster alone on cuDNN (3×3, depthwise).
+
+### What changed
+
+- **`fuse_epilogue` covers convolutions** (`compiler/inductor.py`). A group holding a convolution and other operations compiles with `max_autotune_conv_backends="TRITON"`, so Inductor's Triton convolution template takes the epilogue (BatchNorm, ReLU, …). A convolution alone stays on cuDNN. This mirrors the GEMM rule; there is a new test in `tests/integration/test_new_workloads_cpu.py`.
+- **Twelve workloads** (`qwen25_layer` through `convnext_block`) use `fuse_epilogue`, with finer stages and new cases (see `docs/WORKLOADS.md`).
+  - **Transformer MLPs:** `attn+norm | fc1 | act | fc2 | residual`, or `attention | norm | gate_up | down | residual` for Qwen, and `norm+gate | act | up | down | residual` for T5.
+  - **ResNet-50:** the 3×3 conv is a stage of its own.
+  - **EfficientNet:** the depthwise conv is a stage of its own.
+  - **ConvNeXt:** `dwconv | norm+fc1 | act | fc2 | residual`.
+- **Screen** (`scripts/screen.py`, `scripts/screen_plan.json`, `scripts/screen.sh`). This is a quick search, not a result: CUDA Graph replay only, 3 rounds of 3 s, one pass. It measures every grouping of each variant at several sizes and applies the v11 verdict to that pass. Each workload's cases are its winning size from the screen plus one size where full fusion won or tied, to show the crossover.
+- **Work queue over several accounts** (`scripts/worker.sh`). Chains of GPU jobs per Slurm account claim the next workload from `runs/queue/order.txt` with an atomic `mkdir`, so 2–3 A40s run different workloads at once.
+- **Default-compiler results** for the six v11 workloads moved to `archive/results_default_compiler/`, so `results/` does not mix compiler settings. They remain in commit `aab2494`.
+
+### Screen findings (one short pass; the full pipeline runs decide)
+
+| Workload | Split wins (best split vs full fusion) | Full fusion wins or ties | Winning grouping |
+|---|---|---|---|
+| clip_vision_layer | b4: −11.4% | b32, b256 | `[attn+norm][fc1+act][fc2][residual]` |
+| vit_layer | b1: −7.6% | b8, b64 | `[attn+norm+fc1+act][fc2][residual]` |
+| gpt2_mlp | 32 tokens: −7.6%; 256 tokens: −6.7% | 1024 (+4.9%), 2048 (+2.6%) | `[c_fc+act][c_proj]` |
+| dinov2_layer | b1: −6.0% | b8, b64 | `[attn+norm][fc1+act][fc2][residual]` |
+| qwen25_layer | 256 tokens: −5.6% | 1024, 2048 tokens | `[attention][norm+gate_up][down][residual]` |
+| gpt2_block | 256 tokens: −3.6% | 1024, 2048 tokens | `[attn+norm][fc1+act][fc2][residual]` |
+| t5_ffn | 256 tokens: −2.2% (1024: −1.3%) | 4096 tokens (+1.4%) | `[norm+gate+act+up][down][residual]` |
+| resnet18_block | separate wins: b8 −32%, b32 −9.5%, b128 −4.4% | — | each op on its own |
+| resnet50_bottleneck | — | b8 (+5.1%), b32 (+13.6%) | full fusion |
+| mobilenetv2_block, efficientnet_mbconv, convnext_block | about −95% at every size (caveat below) | — | depthwise conv alone, the rest fused |
+
+### Problems / mistakes found
+
+#### Screen windows shorter than the energy meter allows
+- **Symptom:** the first screen job failed every case at once.
+- **Cause:** `MeasurementConfig` requires GPU energy windows of at least 3 s (NVML energy counter resolution), and the screen asked for 1 s.
+- **Fix:** 3 s windows.
+
+#### Depthwise convolutions make full fusion a strawman
+- **Symptom:** MobileNetV2, EfficientNet and ConvNeXt show splits about 20× cheaper than full fusion.
+- **Cause:** under full fusion, the depthwise conv goes to Inductor's generic Triton convolution template, which is very slow for depthwise.
+- **Decision:** keep these workloads and report the caveat. The direction (keep the depthwise conv on cuDNN) is real, but the size of the effect reflects a weak kernel rather than the cost of fusion. Inductor's own autotuning (ATEN + TRITON) would not choose that kernel.
+
+### Open issues / next step
+
+- **Full pipeline runs of the twelve workloads** (both passes, frozen verdict rule) are running through the work queue. Report what holds; screen margins may shrink, as the v11 probes did.
+- **Compare against Inductor max-autotune** (ATEN + TRITON, benchmark-driven epilogue fusion) as a strong full-fusion baseline. Without it, a reviewer can call the fused-GEMM rule a strawman.
+- **Workload selection.** Stages and sizes were chosen by screening: the claim is that these regimes exist, not how common they are.
+
+---
+
+## Open issues (as of v12)
 
 | # | Issue | Since | Notes |
 |---|---|---|---|
