@@ -1,0 +1,4 @@
+workload,case,allowance,verdict,chosen,category,mode,best_split,split_vs_full_pct,split_ci_low_pct,split_ci_high_pct,replay_vs_ordinary_pct,replay_significant,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct,energy_vs_eager_pct,passes
+whisper_encoder_layer,b1,5%,full fusion wins,full_replay,full,replay,[attn_norm+attention][mlp_norm][fc1+gelu+fc2+residual]_replay,-0.2,-0.8,0.5,-31.6,yes,full_replay,0.0,0.0,0.0,-45.4,2
+whisper_encoder_layer,b1,10%,full fusion wins,full_replay,full,replay,[attn_norm+attention][mlp_norm][fc1+gelu+fc2+residual]_replay,-0.2,-0.8,0.5,-31.6,yes,full_replay,0.0,0.0,0.0,-45.4,2
+whisper_encoder_layer,b1,15%,full fusion wins,full_replay,full,replay,[attn_norm+attention][mlp_norm][fc1+gelu+fc2+residual]_replay,-0.2,-0.8,0.5,-31.6,yes,full_replay,0.0,0.0,0.0,-45.4,2
