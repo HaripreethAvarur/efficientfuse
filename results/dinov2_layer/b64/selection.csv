@@ -1,4 +1,4 @@
 workload,case,allowance,verdict,chosen,category,mode,best_split,split_vs_full_pct,split_ci_low_pct,split_ci_high_pct,replay_vs_ordinary_pct,replay_significant,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct,energy_vs_eager_pct,passes
-dinov2_layer,b64,5%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
-dinov2_layer,b64,10%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
-dinov2_layer,b64,15%,tie: full fusion is enough,full_replay,full,replay,separate_replay,0.2,-0.7,1.9,-1.6,yes,[norm1][attention+norm2+mlp]_replay,0.1,-0.0,0.0,-9.0,2
+dinov2_layer,b64,5%,tie: full fusion is enough,full_replay,full,replay,[attn+norm+fc1+act][fc2+residual]_replay,-0.1,-0.2,0.3,-1.3,yes,[attn+norm+fc1][act][fc2+residual]_replay,0.1,-0.1,0.0,-26.2,2
+dinov2_layer,b64,10%,tie: full fusion is enough,full_replay,full,replay,[attn+norm+fc1+act][fc2+residual]_replay,-0.1,-0.2,0.3,-1.3,yes,[attn+norm+fc1][act][fc2+residual]_replay,0.1,-0.1,0.0,-26.2,2
+dinov2_layer,b64,15%,tie: full fusion is enough,full_replay,full,replay,[attn+norm+fc1+act][fc2+residual]_replay,-0.1,-0.2,0.3,-1.3,yes,[attn+norm+fc1][act][fc2+residual]_replay,0.1,-0.1,0.0,-26.2,2

@@ -1,4 +1,4 @@
 workload,case,allowance,verdict,chosen,category,mode,best_split,split_vs_full_pct,split_ci_low_pct,split_ci_high_pct,replay_vs_ordinary_pct,replay_significant,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct,energy_vs_eager_pct,passes
-gpt2_mlp,decode_b32,5%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
-gpt2_mlp,decode_b32,10%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
-gpt2_mlp,decode_b32,15%,tie: full fusion is enough,full_replay,full,replay,[c_fc+act][c_proj]_replay,-1.1,-2.4,0.1,-69.0,yes,full_replay,0.0,0.0,0.0,-77.1,2
+gpt2_mlp,decode_b32,5%,partial wins (full fusion too slow),[c_fc+act][c_proj]_replay,partial,replay,[c_fc+act][c_proj]_replay,-10.3,-11.7,-9.2,-74.6,yes,[c_fc+act][c_proj]_replay,0.0,0.0,-10.3,-78.2,2
+gpt2_mlp,decode_b32,10%,partial wins (full fusion too slow),[c_fc+act][c_proj]_replay,partial,replay,[c_fc+act][c_proj]_replay,-10.3,-11.7,-9.2,-74.6,yes,[c_fc+act][c_proj]_replay,0.0,0.0,-10.3,-78.2,2
+gpt2_mlp,decode_b32,15%,partial wins (full fusion too slow),[c_fc+act][c_proj]_replay,partial,replay,[c_fc+act][c_proj]_replay,-10.3,-11.7,-9.2,-74.6,yes,[c_fc+act][c_proj]_replay,0.0,0.0,-10.3,-78.2,2
