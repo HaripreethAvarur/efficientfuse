@@ -63,12 +63,12 @@ The rule is applied three times, with a **runtime allowance** of 5%, 10% and 15%
 
 ### The short version
 
-- **There is no single best way to fuse.** Partial fusion wins some layers, full fusion wins others, and in one layer running every step on its own wins.
-- **The input size decides.** In every layer where partial fusion wins at small sizes, full fusion catches up or wins at large sizes.
-- **Partial fusion saved 2.6% to 10.3% energy** in eight real-model layers at the 5% allowance, all with confidence intervals that exclude "no saving". DINOv2 adds a ninth at the 10% allowance.
+- **There is no single best way to fuse.** Partial fusion wins some layers, full fusion wins others, and in two layers running every step on its own wins.
+- **The input size decides.** In every layer but one where partial fusion wins at a small size, full fusion catches up or wins at the larger size. The exception is the SD-VAE ResNet block, where the same split wins at both sizes, by 1.3%.
+- **Partial fusion saved 1.3% to 10.3% energy** in eleven real-model layers at the 5% allowance, all with confidence intervals that exclude "no saving" (not counting the three depthwise-convolution layers; see the caveat below). DINOv2 adds a twelfth at the 10% allowance.
 - **Full fusion beat every split by up to 14.2%** where it won.
 - **CUDA Graph replay matters even more at small sizes.** It saved up to 82% energy compared with ordinary launch in small cases, and next to nothing in large ones.
-- **Compiling at all is the biggest win.** The chosen candidate used 11% to 88% less energy than eager PyTorch.
+- **Compiling at all is the biggest win.** The chosen candidate used 4% to 88% less energy than eager PyTorch.
 
 ![Energy of the best split compared with full fusion, for every measured case](results/energy_vs_full.png)
 
@@ -76,43 +76,57 @@ The rule is applied three times, with a **runtime allowance** of 5%, 10% and 15%
 
 ### Who won, case by case
 
-One row per layer and input size. "Best split vs full fusion" is the energy of the best partial or separate grouping compared with the best full fusion. Negative means the split uses less energy. The verdict shown is at the 5% allowance; it is the same at 10% and 15% except for DINOv2 with one image (see [the winner at each allowance](#the-winner-at-each-allowance)). Runtime, power and energy for every case follow in [the next tables](#runtime-power-and-energy-case-by-case).
+One row per layer and input size. The **Compiler** column says how matrix multiplies and convolutions were compiled. "Epilogue fusion" (`gemm_backend="fuse_epilogue"`) fuses the steps after a matrix multiply into one generated kernel with it, as described above. "Default" uses TorchInductor's default settings, under which matrix multiplies and convolutions always run in library kernels, whatever the grouping. The Whisper, DDPM and SD-VAE rows were measured by Bhargav under the default settings.
 
-| Model | Layer | Input size | Winner | Best split vs full fusion | 95% CI low | 95% CI high |
-|---|---|---|---|---|---|---|
-| GPT-2 | MLP | 32 tokens | Partial fusion | −10.3% | −11.7% | −9.2% |
-| GPT-2 | MLP | 256 tokens | Partial fusion | −6.7% | −7.1% | −5.7% |
-| GPT-2 | MLP | 1,024 tokens | Full fusion | +5.2% | +4.5% | +6.4% |
-| GPT-2 | Transformer block | 256 tokens | Partial fusion | −2.6% | −2.8% | −1.4% |
-| GPT-2 | Transformer block | 2,048 tokens | Tie, so full fusion | +0.3% | −1.0% | +0.8% |
-| Qwen2.5-0.5B | Decoder layer | 256 tokens | Partial fusion | −4.9% | −5.7% | −4.3% |
-| Qwen2.5-0.5B | Decoder layer | 2,048 tokens | Tie, so full fusion | −0.9% | −1.4% | +0.5% |
-| Qwen2.5-1.5B | MLP half-layer | 32 tokens | Tie, so full fusion | −0.3% | −1.3% | +0.4% |
-| Qwen2.5-1.5B | MLP half-layer | 256 tokens | Tie, so full fusion | −0.8% | −1.8% | −0.2% |
-| Qwen2.5-1.5B | MLP half-layer | 1,024 tokens | Separate kernels | −6.8% | −8.4% | −6.5% |
-| SmolLM2-1.7B | MLP half-layer | 32 tokens | Tie, so full fusion | −0.8% | −1.8% | +1.8% |
-| SmolLM2-1.7B | MLP half-layer | 256 tokens | Partial fusion | −3.3% | −3.7% | −2.5% |
-| SmolLM2-1.7B | MLP half-layer | 1,024 tokens | Tie, so full fusion | −0.9% | −3.0% | +1.2% |
-| FLAN-T5-small | Feed-forward | 256 tokens | Partial fusion | −5.3% | −5.6% | −3.9% |
-| FLAN-T5-small | Feed-forward | 4,096 tokens | Tie, so full fusion | −0.3% | −1.1% | 0.0% |
-| Gemma-2 2B | Sampling softmax | 1 row | Partial fusion | −7.9% | −9.5% | −7.5% |
-| Gemma-2 2B | Sampling softmax | 8 rows | Partial fusion | −8.7% | −9.2% | −7.0% |
-| Gemma-2 2B | Sampling softmax | 32 rows | Full fusion | +12.1% | +10.7% | +13.7% |
-| Gemma-2 2B | Sampling softmax | 128 rows | Full fusion | +13.7% | +13.6% | +16.2% |
-| ViT-B/16 | Encoder layer | 1 image | Partial fusion | −5.3% | −5.9% | −4.4% |
-| ViT-B/16 | Encoder layer | 64 images | Tie, so full fusion | −0.1% | −0.5% | +0.3% |
-| CLIP ViT-B/32 | Vision layer | 4 images | Partial fusion | −3.9% | −5.0% | −3.0% |
-| CLIP ViT-B/32 | Vision layer | 256 images | Full fusion | +0.1% | −1.0% | +0.3% |
-| DINOv2-small | Encoder layer | 1 image | Tie, so full fusion | −0.8% | −1.4% | −0.4% |
-| DINOv2-small | Encoder layer | 64 images | Tie, so full fusion | −0.1% | −0.2% | +0.3% |
-| ResNet-18 | Basic block | 8 images | Separate kernels | −30.5% | −30.8% | −30.0% |
-| ResNet-18 | Basic block | 128 images | Separate kernels | −4.9% | −5.7% | −4.6% |
-| ResNet-50 | Bottleneck block | 32 images | Full fusion | +14.2% | +14.0% | +14.9% |
-| MobileNetV2 | Inverted residual | 32 images | Partial fusion (caveat) | −95.5% | −95.6% | −95.5% |
-| EfficientNet-B0 | MBConv block | 32 images | Partial fusion (caveat) | −94.5% | −94.5% | −94.5% |
-| ConvNeXt-T | ConvNeXt block | 32 images | Partial fusion (caveat) | −96.9% | −97.0% | −96.9% |
+"Best split vs full fusion" is the energy of the best partial or separate grouping compared with the best full fusion. Negative means the split uses less energy. The verdict shown is at the 5% allowance; it is the same at 10% and 15% except for DINOv2 with one image (see [the winner at each allowance](#the-winner-at-each-allowance)). Runtime, power and energy for every case follow in [the next tables](#runtime-power-and-energy-case-by-case).
 
-"Tie, so full fusion" means a split was the lowest, but not by enough to pass the rule. "Full fusion" with a margin near zero (CLIP at 256 images) means full fusion was simply the lowest; no split was better.
+| Model | Layer | Input size | Compiler | Winner | Best split vs full fusion | 95% CI low | 95% CI high |
+|---|---|---|---|---|---|---|---|
+| GPT-2 | MLP | 32 tokens | Epilogue fusion | Partial fusion | −10.3% | −11.7% | −9.2% |
+| GPT-2 | MLP | 256 tokens | Epilogue fusion | Partial fusion | −6.7% | −7.1% | −5.7% |
+| GPT-2 | MLP | 1,024 tokens | Epilogue fusion | Full fusion | +5.2% | +4.5% | +6.4% |
+| GPT-2 | Transformer block | 256 tokens | Epilogue fusion | Partial fusion | −2.6% | −2.8% | −1.4% |
+| GPT-2 | Transformer block | 2,048 tokens | Epilogue fusion | Tie, so full fusion | +0.3% | −1.0% | +0.8% |
+| Qwen2.5-0.5B | Decoder layer | 256 tokens | Epilogue fusion | Partial fusion | −4.9% | −5.7% | −4.3% |
+| Qwen2.5-0.5B | Decoder layer | 2,048 tokens | Epilogue fusion | Tie, so full fusion | −0.9% | −1.4% | +0.5% |
+| Qwen2.5-1.5B | MLP half-layer | 32 tokens | Epilogue fusion | Tie, so full fusion | −0.3% | −1.3% | +0.4% |
+| Qwen2.5-1.5B | MLP half-layer | 256 tokens | Epilogue fusion | Tie, so full fusion | −0.8% | −1.8% | −0.2% |
+| Qwen2.5-1.5B | MLP half-layer | 1,024 tokens | Epilogue fusion | Separate kernels | −6.8% | −8.4% | −6.5% |
+| SmolLM2-1.7B | MLP half-layer | 32 tokens | Epilogue fusion | Tie, so full fusion | −0.8% | −1.8% | +1.8% |
+| SmolLM2-1.7B | MLP half-layer | 256 tokens | Epilogue fusion | Partial fusion | −3.3% | −3.7% | −2.5% |
+| SmolLM2-1.7B | MLP half-layer | 1,024 tokens | Epilogue fusion | Tie, so full fusion | −0.9% | −3.0% | +1.2% |
+| FLAN-T5-small | Feed-forward | 256 tokens | Epilogue fusion | Partial fusion | −5.3% | −5.6% | −3.9% |
+| FLAN-T5-small | Feed-forward | 4,096 tokens | Epilogue fusion | Tie, so full fusion | −0.3% | −1.1% | 0.0% |
+| Gemma-2 2B | Sampling softmax | 1 row | Epilogue fusion | Partial fusion | −7.9% | −9.5% | −7.5% |
+| Gemma-2 2B | Sampling softmax | 8 rows | Epilogue fusion | Partial fusion | −8.7% | −9.2% | −7.0% |
+| Gemma-2 2B | Sampling softmax | 32 rows | Epilogue fusion | Full fusion | +12.1% | +10.7% | +13.7% |
+| Gemma-2 2B | Sampling softmax | 128 rows | Epilogue fusion | Full fusion | +13.7% | +13.6% | +16.2% |
+| ViT-B/16 | Encoder layer | 1 image | Epilogue fusion | Partial fusion | −5.3% | −5.9% | −4.4% |
+| ViT-B/16 | Encoder layer | 64 images | Epilogue fusion | Tie, so full fusion | −0.1% | −0.5% | +0.3% |
+| CLIP ViT-B/32 | Vision layer | 4 images | Epilogue fusion | Partial fusion | −3.9% | −5.0% | −3.0% |
+| CLIP ViT-B/32 | Vision layer | 256 images | Epilogue fusion | Full fusion | +0.1% | −1.0% | +0.3% |
+| DINOv2-small | Encoder layer | 1 image | Epilogue fusion | Tie, so full fusion | −0.8% | −1.4% | −0.4% |
+| DINOv2-small | Encoder layer | 64 images | Epilogue fusion | Tie, so full fusion | −0.1% | −0.2% | +0.3% |
+| ResNet-18 | Basic block | 8 images | Epilogue fusion | Separate kernels | −30.5% | −30.8% | −30.0% |
+| ResNet-18 | Basic block | 128 images | Epilogue fusion | Separate kernels | −4.9% | −5.7% | −4.6% |
+| ResNet-50 | Bottleneck block | 32 images | Epilogue fusion | Full fusion | +14.2% | +14.0% | +14.9% |
+| MobileNetV2 | Inverted residual | 32 images | Epilogue fusion | Partial fusion (caveat) | −95.5% | −95.6% | −95.5% |
+| EfficientNet-B0 | MBConv block | 32 images | Epilogue fusion | Partial fusion (caveat) | −94.5% | −94.5% | −94.5% |
+| ConvNeXt-T | ConvNeXt block | 32 images | Epilogue fusion | Partial fusion (caveat) | −96.9% | −97.0% | −96.9% |
+| Whisper-tiny | Encoder layer | 1 clip | Default | Full fusion | −0.2% | −0.8% | +0.5% |
+| Whisper-tiny | Encoder layer | 8 clips | Default | Tie, so full fusion | −0.3% | −0.4% | +0.9% |
+| DDPM (CIFAR-10) | Attention block | 16 images | Default | Partial fusion | −5.1% | −6.4% | −4.0% |
+| DDPM (CIFAR-10) | Attention block | 128 images | Default | Tie, so full fusion | −0.3% | −1.9% | +0.3% |
+| DDPM (CIFAR-10) | ResNet block | 16 images | Default | Full fusion | +1.6% | +0.7% | +2.3% |
+| DDPM (CIFAR-10) | ResNet block | 128 images | Default | Full fusion | +2.5% | +1.2% | +4.3% |
+| DDPM (CIFAR-10) | Whole U-Net | 16 images | Default | Full fusion | +0.5% | −1.3% | +1.5% |
+| DDPM (CIFAR-10) | Whole U-Net | 128 images | Default | Tie, so full fusion | −1.0% | −1.9% | −0.2% |
+| SD-VAE | Decoder attention block | 1 image | Default | Partial fusion | −2.9% | −3.1% | −1.8% |
+| SD-VAE | Decoder attention block | 4 images | Default | Tie, so full fusion | −0.2% | −1.9% | +0.1% |
+| SD-VAE | Decoder ResNet block | 1 image | Default | Partial fusion | −1.3% | −1.5% | −1.1% |
+| SD-VAE | Decoder ResNet block | 4 images | Default | Partial fusion | −1.3% | −2.2% | −1.0% |
+
+"Tie, so full fusion" means a split was the lowest, but not by enough to pass the rule. "Full fusion" with a margin near zero (CLIP at 256 images, Whisper with one clip) means full fusion had the lowest energy in the final pass, and no split was convincingly better.
 
 ### The winner at each allowance
 
@@ -151,6 +165,18 @@ The same cases, with the verdict at all three runtime allowances. Only DINOv2 wi
 | MobileNetV2 | Inverted residual | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
 | EfficientNet-B0 | MBConv block | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
 | ConvNeXt-T | ConvNeXt block | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
+| Whisper-tiny | Encoder layer | 1 clip | Full fusion | Full fusion | Full fusion |
+| Whisper-tiny | Encoder layer | 8 clips | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| DDPM (CIFAR-10) | Attention block | 16 images | Partial fusion | Partial fusion | Partial fusion |
+| DDPM (CIFAR-10) | Attention block | 128 images | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| DDPM (CIFAR-10) | ResNet block | 16 images | Full fusion | Full fusion | Full fusion |
+| DDPM (CIFAR-10) | ResNet block | 128 images | Full fusion | Full fusion | Full fusion |
+| DDPM (CIFAR-10) | Whole U-Net | 16 images | Full fusion | Full fusion | Full fusion |
+| DDPM (CIFAR-10) | Whole U-Net | 128 images | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| SD-VAE | Decoder attention block | 1 image | Partial fusion | Partial fusion | Partial fusion |
+| SD-VAE | Decoder attention block | 4 images | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| SD-VAE | Decoder ResNet block | 1 image | Partial fusion | Partial fusion | Partial fusion |
+| SD-VAE | Decoder ResNet block | 4 images | Partial fusion | Partial fusion | Partial fusion |
 
 The allowance almost never matters because, in all but one case, the lowest-energy candidate is also within 3% of the fastest. The next section shows why.
 
@@ -158,7 +184,7 @@ The allowance almost never matters because, in all but one case, the lowest-ener
 
 Every value is per run of the layer: runtime in microseconds (µs), GPU energy in millijoules (mJ), average power in watts (W). "Full fusion" is the lowest-energy full-fusion candidate. "Best split" is the lowest-energy split the verdict rule tested against it (for DINOv2 with one image, the one that wins at 10% and 15%). "Eager" is plain PyTorch with no compiler.
 
-These are medians from the second pass. The percentages in the table above come from round-by-round ratios across both passes, which is what the verdict uses, so the two can differ by up to about 1.7 points (ViT with one image: −3.6% here, −5.3% above). Use the table above to decide who wins and these tables for absolute runtime, energy and power.
+These are medians from the second pass. The percentages in the table above come from round-by-round ratios across both passes, which is what the verdict uses, so the two can differ by up to about 2 points. ViT with one image is −3.6% here and −5.3% above. For the SD-VAE ResNet block with one image they even disagree on the sign: +0.8% here, −1.3% above. A median from one pass is the less reliable of the two, because it does not pair candidates that ran back to back. Use the table above to decide who wins and these tables for absolute runtime, energy and power.
 
 **Measured values**
 
@@ -195,6 +221,18 @@ These are medians from the second pass. The percentages in the table above come 
 | MobileNetV2 | Inverted residual | 32 images | 15,214.5 | 4,300.33 | 283 | 706.4 | 192.81 | 273 | 265.56 |
 | EfficientNet-B0 | MBConv block | 32 images | 15,502.8 | 4,350.33 | 281 | 856.1 | 239.61 | 280 | 318.14 |
 | ConvNeXt-T | ConvNeXt block | 32 images | 26,908.2 | 7,977.60 | 296 | 829.4 | 247.60 | 298 | 559.19 |
+| Whisper-tiny | Encoder layer | 1 clip | 172.5 | 47.48 | 275 | 174.6 | 47.95 | 275 | 87.39 |
+| Whisper-tiny | Encoder layer | 8 clips | 1,227.6 | 362.08 | 295 | 1,228.0 | 361.73 | 295 | 397.83 |
+| DDPM (CIFAR-10) | Attention block | 16 images | 165.7 | 43.65 | 263 | 151.6 | 41.79 | 276 | 97.33 |
+| DDPM (CIFAR-10) | Attention block | 128 images | 770.4 | 226.81 | 294 | 755.6 | 222.88 | 295 | 379.03 |
+| DDPM (CIFAR-10) | ResNet block | 16 images | 147.5 | 40.38 | 274 | 150.6 | 41.55 | 276 | 92.65 |
+| DDPM (CIFAR-10) | ResNet block | 128 images | 832.3 | 250.26 | 301 | 861.2 | 252.92 | 294 | 457.71 |
+| DDPM (CIFAR-10) | Whole U-Net | 16 images | 4,720.0 | 1,272.50 | 270 | 4,709.0 | 1,271.12 | 270 | 2,724.22 |
+| DDPM (CIFAR-10) | Whole U-Net | 128 images | 25,494.8 | 7,514.58 | 295 | 25,674.1 | 7,521.84 | 293 | 13,045.53 |
+| SD-VAE | Decoder attention block | 1 image | 1,440.2 | 424.99 | 295 | 1,417.6 | 413.75 | 292 | 440.19 |
+| SD-VAE | Decoder attention block | 4 images | 5,725.5 | 1,726.22 | 302 | 5,726.1 | 1,692.35 | 296 | 1,805.83 |
+| SD-VAE | Decoder ResNet block | 1 image | 567.3 | 166.98 | 294 | 560.2 | 168.37 | 301 | 192.58 |
+| SD-VAE | Decoder ResNet block | 4 images | 1,767.4 | 532.63 | 301 | 1,745.2 | 526.63 | 302 | 678.39 |
 
 **Best split compared with full fusion**
 
@@ -233,6 +271,18 @@ Negative means the split is lower. EDP is the energy-delay product, energy × ru
 | MobileNetV2 | Inverted residual | 32 images | −95.5% | −95.4% | −3.4% | −99.8% |
 | EfficientNet-B0 | MBConv block | 32 images | −94.5% | −94.5% | −0.2% | −99.7% |
 | ConvNeXt-T | ConvNeXt block | 32 images | −96.9% | −96.9% | +0.7% | −99.9% |
+| Whisper-tiny | Encoder layer | 1 clip | +1.0% | +1.2% | −0.2% | +2.2% |
+| Whisper-tiny | Encoder layer | 8 clips | −0.1% | 0.0% | −0.1% | −0.1% |
+| DDPM (CIFAR-10) | Attention block | 16 images | −4.3% | −8.5% | +4.7% | −12.4% |
+| DDPM (CIFAR-10) | Attention block | 128 images | −1.7% | −1.9% | +0.2% | −3.6% |
+| DDPM (CIFAR-10) | ResNet block | 16 images | +2.9% | +2.1% | +0.8% | +5.1% |
+| DDPM (CIFAR-10) | ResNet block | 128 images | +1.1% | +3.5% | −2.3% | +4.6% |
+| DDPM (CIFAR-10) | Whole U-Net | 16 images | −0.1% | −0.2% | +0.1% | −0.3% |
+| DDPM (CIFAR-10) | Whole U-Net | 128 images | +0.1% | +0.7% | −0.6% | +0.8% |
+| SD-VAE | Decoder attention block | 1 image | −2.6% | −1.6% | −1.1% | −4.2% |
+| SD-VAE | Decoder attention block | 4 images | −2.0% | 0.0% | −2.0% | −2.0% |
+| SD-VAE | Decoder ResNet block | 1 image | +0.8% | −1.3% | +2.1% | −0.4% |
+| SD-VAE | Decoder ResNet block | 4 images | −1.1% | −1.3% | +0.1% | −2.4% |
 
 
 What the power column explains:
@@ -247,12 +297,12 @@ What the power column explains:
   | DINOv2-small layer | 1 image | +5.5% | −7.3% | −2.2% |
 
   Only DINOv2's slowdown is above 5%, so only DINOv2 needs the larger allowance.
-- **Going faster can win even at higher power.** GPT-2 MLP at 32 tokens: the split draws 11.2% more power but finishes 19.4% sooner. ResNet-18 at 8 images: 8.0% more power, 35.6% sooner.
+- **Going faster can win even at higher power.** GPT-2 MLP at 32 tokens: the split draws 11.2% more power but finishes 19.4% sooner. ResNet-18 at 8 images: 8.0% more power, 35.6% sooner. DDPM attention at 16 images: 4.7% more power, 8.5% sooner.
 - **At large sizes a split can draw less power and still lose.** Gemma-2 sampling at 32 and 128 rows: the splits draw 8% to 11% less power but run 22% to 27% longer, so they use 12% to 14% more energy.
 
 ### The winning groupings
 
-When partial fusion wins a transformer layer, it is almost always the same shape. In the notation, square brackets are kernels, and `+` joins steps fused into one kernel.
+When partial fusion wins a transformer layer under epilogue fusion, it is almost always the same shape. In the notation, square brackets are kernels, and `+` joins steps fused into one kernel.
 
 | Model | Input size | Winning grouping |
 |---|---|---|
@@ -266,8 +316,12 @@ When partial fusion wins a transformer layer, it is almost always the same shape
 | CLIP ViT-B/32 layer | 4 images | `[attn+norm+fc1+act][fc2][residual]` |
 | Gemma-2 sampling | 1 row | `[softcap+temperature][softmax]` |
 | Gemma-2 sampling | 8 rows | `[softcap][temperature+softmax]` |
+| DDPM attention block | 16 images | `[group_norm+qkv_proj][attention][out_proj+residual]` |
+| SD-VAE attention block | 1 image | `[group_norm+qkv_proj][attention+out_proj+residual]` |
+| SD-VAE ResNet block | 1 image | `[norm1+silu+conv1][norm2+silu+conv2+add]` |
+| SD-VAE ResNet block | 4 images | `[norm1+silu+conv1][norm2+silu+conv2+add]` |
 
-All ten ran best under CUDA Graph replay.
+All fourteen ran best under CUDA Graph replay. The last four were measured under the default compiler settings.
 
 ### Why partial fusion wins: the pattern
 
@@ -281,6 +335,8 @@ Full fusion cannot have both: it must fuse the second projection. Fully separate
 At large inputs the generated kernel catches up with cuBLAS, the advantage disappears, and full fusion wins or ties. That is why the winner flips with size.
 
 Gemma-2's sampling step is a different mechanism (number 2 in the list above). Its softmax runs over 256,000 vocabulary entries per row, too long to stay on the chip. For one or eight rows, a split that stores the soft-capped logits once beats a fused kernel that recomputes them on every pass. For 32 rows and more, the GPU has enough parallel work that full fusion wins by 12% to 14%.
+
+The DDPM and SD-VAE wins ran under the default compiler, where a matrix multiply or convolution stays in a library kernel whatever the grouping, so the cuBLAS-versus-generated-kernel explanation above does not apply to them. Their winning splits share one feature: each cuts right after the first projection or convolution (`qkv_proj`, `conv1`), instead of fusing everything that follows into it. Why that saves 1% to 5% has not been analysed yet.
 
 ### When the allowance changes the answer: DINOv2
 
@@ -330,15 +386,15 @@ MobileNetV2, EfficientNet and ConvNeXt show splits about 95% cheaper than full f
 
 - **DINOv2 at the 5% allowance.** A quick screen predicted a 6% saving; the full two-pass run measured 0.8%, below our 1% bar.
 - **Screens overstate.** Most wins shrank between the screen and the full run (for example, CLIP from 11.4% to 3.9%). Only the full runs count.
-- **The default compiler shows nothing.** Under TorchInductor's default settings, nine cases of six layers all tied within about 1%. Matrix multiplies and attention run in fixed library kernels there, whatever the grouping. Those results are archived in [archive/results_default_compiler/](archive/results_default_compiler/).
+- **The default compiler showed nothing for our transformer layers.** Under TorchInductor's default settings, nine cases of six transformer layers all tied within about 1%. Matrix multiplies and attention run in fixed library kernels there, whatever the grouping. Those results are archived in [archive/results_default_compiler/](archive/results_default_compiler/). The diffusion layers are different: under the same default settings, DDPM and SD-VAE blocks do show wins of 1.3% to 5.1%.
 
 ## What these results do not say
 
 - **They show that these cases exist, not how common they are.** The stages and input sizes of the fused layers were chosen after a quick screen, to find where a split can win.
-- **The compiler setting matters.** All results above use `gemm_backend="fuse_epilogue"`: a matrix multiply or convolution fused with other steps uses a generated Triton kernel, and one standing alone uses cuBLAS or cuDNN. Inductor's max-autotune mode, which benchmarks both, is a stronger baseline that we have not compared against yet.
+- **The compiler setting matters.** The rows marked "Epilogue fusion" use `gemm_backend="fuse_epilogue"`: a matrix multiply or convolution fused with other steps uses a generated Triton kernel, and one standing alone uses cuBLAS or cuDNN. The rows marked "Default" (Whisper, DDPM, SD-VAE) use TorchInductor's default settings, so the two groups are not directly comparable. Inductor's max-autotune mode, which benchmarks both, is a stronger baseline that we have not compared against yet.
 - **One GPU, one software version.** NVIDIA A40, PyTorch 2.15.0 with CUDA 13.2, bfloat16, inference only, one layer at a time (not whole models).
 - **Only GPU board energy.** NVML measures the GPU card. CPU and host energy are not included, and neither is the one-time energy of compiling and autotuning.
-- **Not every workload has been run.** 15 of the 27 real-model workloads are measured; the rest are listed as "not run yet" in [results/README.md](results/README.md).
+- **Not every workload has been run.** 21 of the 27 real-model workloads are measured; the rest are listed as "not run yet" in [results/README.md](results/README.md).
 
 ## How we got here
 
@@ -348,6 +404,7 @@ The project took twelve versions, each recorded in [docs/VERSION_LOG.md](docs/VE
 2. **Real models (v10).** We moved to real layers from pretrained models, with stages at module boundaries.
 3. **Ties and a real planner (v11).** Under the default compiler, those layers all tied. We replaced the "pick the lowest number" planner with the statistical verdict above, and found the first real wins in Gemma-2, SmolLM2 and Qwen when matrix multiplies are fused.
 4. **Finer stages and a screen (v12).** We gave the layers finer stages, so the second projection can stand alone. A quick screen of every grouping at several sizes picked the cases worth a full run, and the full runs gave the results above.
+5. **Diffusion and audio layers (workloads 25–30).** Bhargav measured Whisper, DDPM and SD-VAE layers under the default compiler settings. That added twelve cases, four of them partial-fusion wins.
 
 ## Run it yourself
 
