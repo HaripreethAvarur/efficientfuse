@@ -76,7 +76,7 @@ The rule is applied three times, with a **runtime allowance** of 5%, 10% and 15%
 
 ### Who won, case by case
 
-One row per layer and input size. "Best split vs full fusion" is the energy of the best partial or separate grouping compared with the best full fusion. Negative means the split uses less energy. The verdict shown is at the 5% allowance; it is the same at 10% and 15% except for DINOv2 with one image (explained below).
+One row per layer and input size. "Best split vs full fusion" is the energy of the best partial or separate grouping compared with the best full fusion. Negative means the split uses less energy. The verdict shown is at the 5% allowance; it is the same at 10% and 15% except for DINOv2 with one image (see [the winner at each allowance](#the-winner-at-each-allowance)). Runtime, power and energy for every case follow in [the next tables](#runtime-power-and-energy-case-by-case).
 
 | Model | Layer | Input size | Winner | Best split vs full fusion | 95% CI low | 95% CI high |
 |---|---|---|---|---|---|---|
@@ -113,6 +113,142 @@ One row per layer and input size. "Best split vs full fusion" is the energy of t
 | ConvNeXt-T | ConvNeXt block | 32 images | Partial fusion (caveat) | −96.9% | −97.0% | −96.9% |
 
 "Tie, so full fusion" means a split was the lowest, but not by enough to pass the rule. "Full fusion" with a margin near zero (CLIP at 256 images) means full fusion was simply the lowest; no split was better.
+
+### The winner at each allowance
+
+The same cases, with the verdict at all three runtime allowances. Only DINOv2 with one image changes.
+
+| Model | Layer | Input size | Winner at 5% | Winner at 10% | Winner at 15% |
+|---|---|---|---|---|---|
+| GPT-2 | MLP | 32 tokens | Partial fusion | Partial fusion | Partial fusion |
+| GPT-2 | MLP | 256 tokens | Partial fusion | Partial fusion | Partial fusion |
+| GPT-2 | MLP | 1,024 tokens | Full fusion | Full fusion | Full fusion |
+| GPT-2 | Transformer block | 256 tokens | Partial fusion | Partial fusion | Partial fusion |
+| GPT-2 | Transformer block | 2,048 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| Qwen2.5-0.5B | Decoder layer | 256 tokens | Partial fusion | Partial fusion | Partial fusion |
+| Qwen2.5-0.5B | Decoder layer | 2,048 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| Qwen2.5-1.5B | MLP half-layer | 32 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| Qwen2.5-1.5B | MLP half-layer | 256 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| Qwen2.5-1.5B | MLP half-layer | 1,024 tokens | Separate kernels | Separate kernels | Separate kernels |
+| SmolLM2-1.7B | MLP half-layer | 32 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| SmolLM2-1.7B | MLP half-layer | 256 tokens | Partial fusion | Partial fusion | Partial fusion |
+| SmolLM2-1.7B | MLP half-layer | 1,024 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| FLAN-T5-small | Feed-forward | 256 tokens | Partial fusion | Partial fusion | Partial fusion |
+| FLAN-T5-small | Feed-forward | 4,096 tokens | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| Gemma-2 2B | Sampling softmax | 1 row | Partial fusion | Partial fusion | Partial fusion |
+| Gemma-2 2B | Sampling softmax | 8 rows | Partial fusion | Partial fusion | Partial fusion |
+| Gemma-2 2B | Sampling softmax | 32 rows | Full fusion | Full fusion | Full fusion |
+| Gemma-2 2B | Sampling softmax | 128 rows | Full fusion | Full fusion | Full fusion |
+| ViT-B/16 | Encoder layer | 1 image | Partial fusion | Partial fusion | Partial fusion |
+| ViT-B/16 | Encoder layer | 64 images | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| CLIP ViT-B/32 | Vision layer | 4 images | Partial fusion | Partial fusion | Partial fusion |
+| CLIP ViT-B/32 | Vision layer | 256 images | Full fusion | Full fusion | Full fusion |
+| DINOv2-small | Encoder layer | 1 image | Tie, so full fusion | Partial fusion | Partial fusion |
+| DINOv2-small | Encoder layer | 64 images | Tie, so full fusion | Tie, so full fusion | Tie, so full fusion |
+| ResNet-18 | Basic block | 8 images | Separate kernels | Separate kernels | Separate kernels |
+| ResNet-18 | Basic block | 128 images | Separate kernels | Separate kernels | Separate kernels |
+| ResNet-50 | Bottleneck block | 32 images | Full fusion | Full fusion | Full fusion |
+| MobileNetV2 | Inverted residual | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
+| EfficientNet-B0 | MBConv block | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
+| ConvNeXt-T | ConvNeXt block | 32 images | Partial fusion (caveat) | Partial fusion (caveat) | Partial fusion (caveat) |
+
+The allowance almost never matters because, in all but one case, the lowest-energy candidate is also within 3% of the fastest. The next section shows why.
+
+### Runtime, power and energy, case by case
+
+Every value is per run of the layer: runtime in microseconds (µs), GPU energy in millijoules (mJ), average power in watts (W). "Full fusion" is the lowest-energy full-fusion candidate. "Best split" is the lowest-energy split the verdict rule tested against it (for DINOv2 with one image, the one that wins at 10% and 15%). "Eager" is plain PyTorch with no compiler.
+
+These are medians from the second pass. The percentages in the table above come from round-by-round ratios across both passes, which is what the verdict uses, so the two can differ by up to about 1.7 points (ViT with one image: −3.6% here, −5.3% above). Use the table above to decide who wins and these tables for absolute runtime, energy and power.
+
+**Measured values**
+
+| Model | Layer | Input size | Full fusion runtime (µs) | Full fusion energy (mJ) | Full fusion power (W) | Best split runtime (µs) | Best split energy (mJ) | Best split power (W) | Eager energy (mJ) |
+|---|---|---|---|---|---|---|---|---|---|
+| GPT-2 | MLP | 32 tokens | 35.5 | 6.78 | 191 | 28.6 | 6.07 | 212 | 27.50 |
+| GPT-2 | MLP | 256 tokens | 51.4 | 15.10 | 294 | 47.8 | 14.05 | 294 | 36.71 |
+| GPT-2 | MLP | 1,024 tokens | 137.4 | 40.83 | 297 | 143.8 | 42.63 | 296 | 90.56 |
+| GPT-2 | Transformer block | 256 tokens | 87.8 | 24.42 | 278 | 85.1 | 23.90 | 281 | 60.07 |
+| GPT-2 | Transformer block | 2,048 tokens | 408.3 | 122.89 | 301 | 409.8 | 121.82 | 297 | 240.13 |
+| Qwen2.5-0.5B | Decoder layer | 256 tokens | 151.3 | 44.69 | 295 | 143.0 | 42.58 | 298 | 139.56 |
+| Qwen2.5-0.5B | Decoder layer | 2,048 tokens | 802.9 | 240.02 | 299 | 799.7 | 237.10 | 296 | 382.99 |
+| Qwen2.5-1.5B | MLP half-layer | 32 tokens | 157.7 | 42.76 | 271 | 157.9 | 42.22 | 267 | 67.48 |
+| Qwen2.5-1.5B | MLP half-layer | 256 tokens | 270.5 | 80.45 | 297 | 267.3 | 79.52 | 298 | 110.73 |
+| Qwen2.5-1.5B | MLP half-layer | 1,024 tokens | 897.3 | 270.63 | 302 | 843.8 | 252.64 | 299 | 329.40 |
+| SmolLM2-1.7B | MLP half-layer | 32 tokens | 192.1 | 51.62 | 269 | 188.2 | 51.22 | 272 | 70.50 |
+| SmolLM2-1.7B | MLP half-layer | 256 tokens | 317.0 | 94.74 | 299 | 308.5 | 91.11 | 295 | 126.12 |
+| SmolLM2-1.7B | MLP half-layer | 1,024 tokens | 1,058.1 | 317.41 | 300 | 1,052.3 | 310.90 | 295 | 408.35 |
+| FLAN-T5-small | Feed-forward | 256 tokens | 29.8 | 6.22 | 209 | 30.6 | 5.94 | 194 | 47.66 |
+| FLAN-T5-small | Feed-forward | 4,096 tokens | 194.0 | 57.92 | 299 | 193.9 | 57.69 | 298 | 179.43 |
+| Gemma-2 2B | Sampling softmax | 1 row | 30.3 | 2.98 | 98 | 28.3 | 2.75 | 97 | 10.23 |
+| Gemma-2 2B | Sampling softmax | 8 rows | 47.7 | 11.82 | 248 | 49.2 | 10.77 | 219 | 35.80 |
+| Gemma-2 2B | Sampling softmax | 32 rows | 171.3 | 48.41 | 283 | 208.7 | 54.14 | 260 | 138.98 |
+| Gemma-2 2B | Sampling softmax | 128 rows | 649.4 | 192.86 | 297 | 826.7 | 219.33 | 265 | 567.73 |
+| ViT-B/16 | Encoder layer | 1 image | 100.2 | 27.05 | 270 | 96.1 | 26.09 | 271 | 53.40 |
+| ViT-B/16 | Encoder layer | 64 images | 2,389.2 | 719.62 | 301 | 2,407.4 | 719.61 | 299 | 806.48 |
+| CLIP ViT-B/32 | Vision layer | 4 images | 94.9 | 27.82 | 293 | 90.5 | 26.87 | 297 | 62.97 |
+| CLIP ViT-B/32 | Vision layer | 256 images | 2,225.3 | 658.76 | 296 | 2,231.2 | 659.91 | 296 | 1,016.82 |
+| DINOv2-small | Encoder layer | 1 image | 59.9 | 11.55 | 193 | 63.2 | 11.30 | 179 | 41.64 |
+| DINOv2-small | Encoder layer | 64 images | 1,127.5 | 336.34 | 298 | 1,128.1 | 338.58 | 300 | 457.91 |
+| ResNet-18 | Basic block | 8 images | 161.1 | 41.95 | 260 | 103.7 | 29.15 | 281 | 55.08 |
+| ResNet-18 | Basic block | 128 images | 1,951.2 | 586.75 | 301 | 1,888.3 | 560.23 | 297 | 727.47 |
+| ResNet-50 | Bottleneck block | 32 images | 786.1 | 234.57 | 298 | 900.8 | 268.35 | 298 | 465.94 |
+| MobileNetV2 | Inverted residual | 32 images | 15,214.5 | 4,300.33 | 283 | 706.4 | 192.81 | 273 | 265.56 |
+| EfficientNet-B0 | MBConv block | 32 images | 15,502.8 | 4,350.33 | 281 | 856.1 | 239.61 | 280 | 318.14 |
+| ConvNeXt-T | ConvNeXt block | 32 images | 26,908.2 | 7,977.60 | 296 | 829.4 | 247.60 | 298 | 559.19 |
+
+**Best split compared with full fusion**
+
+Negative means the split is lower. EDP is the energy-delay product, energy × runtime, which rewards being both cheap and fast.
+
+| Model | Layer | Input size | Energy | Runtime | Power | EDP |
+|---|---|---|---|---|---|---|
+| GPT-2 | MLP | 32 tokens | −10.4% | −19.4% | +11.2% | −27.8% |
+| GPT-2 | MLP | 256 tokens | −7.0% | −7.0% | +0.1% | −13.5% |
+| GPT-2 | MLP | 1,024 tokens | +4.4% | +4.7% | −0.2% | +9.3% |
+| GPT-2 | Transformer block | 256 tokens | −2.1% | −3.0% | +0.9% | −5.0% |
+| GPT-2 | Transformer block | 2,048 tokens | −0.9% | +0.4% | −1.3% | −0.5% |
+| Qwen2.5-0.5B | Decoder layer | 256 tokens | −4.7% | −5.5% | +0.8% | −10.0% |
+| Qwen2.5-0.5B | Decoder layer | 2,048 tokens | −1.2% | −0.4% | −0.8% | −1.6% |
+| Qwen2.5-1.5B | MLP half-layer | 32 tokens | −1.3% | +0.1% | −1.4% | −1.1% |
+| Qwen2.5-1.5B | MLP half-layer | 256 tokens | −1.2% | −1.2% | 0.0% | −2.3% |
+| Qwen2.5-1.5B | MLP half-layer | 1,024 tokens | −6.6% | −6.0% | −0.7% | −12.2% |
+| SmolLM2-1.7B | MLP half-layer | 32 tokens | −0.8% | −2.1% | +1.3% | −2.8% |
+| SmolLM2-1.7B | MLP half-layer | 256 tokens | −3.8% | −2.7% | −1.2% | −6.4% |
+| SmolLM2-1.7B | MLP half-layer | 1,024 tokens | −2.1% | −0.5% | −1.5% | −2.6% |
+| FLAN-T5-small | Feed-forward | 256 tokens | −4.6% | +2.6% | −7.1% | −2.1% |
+| FLAN-T5-small | Feed-forward | 4,096 tokens | −0.4% | 0.0% | −0.4% | −0.4% |
+| Gemma-2 2B | Sampling softmax | 1 row | −7.9% | −6.7% | −1.3% | −14.1% |
+| Gemma-2 2B | Sampling softmax | 8 rows | −8.9% | +3.1% | −11.6% | −6.1% |
+| Gemma-2 2B | Sampling softmax | 32 rows | +11.8% | +21.8% | −8.2% | +36.2% |
+| Gemma-2 2B | Sampling softmax | 128 rows | +13.7% | +27.3% | −10.7% | +44.8% |
+| ViT-B/16 | Encoder layer | 1 image | −3.6% | −4.0% | +0.5% | −7.5% |
+| ViT-B/16 | Encoder layer | 64 images | 0.0% | +0.8% | −0.8% | +0.8% |
+| CLIP ViT-B/32 | Vision layer | 4 images | −3.4% | −4.7% | +1.3% | −7.9% |
+| CLIP ViT-B/32 | Vision layer | 256 images | +0.2% | +0.3% | −0.1% | +0.4% |
+| DINOv2-small | Encoder layer | 1 image | −2.2% | +5.5% | −7.3% | +3.2% |
+| DINOv2-small | Encoder layer | 64 images | +0.7% | +0.1% | +0.6% | +0.7% |
+| ResNet-18 | Basic block | 8 images | −30.5% | −35.6% | +8.0% | −55.3% |
+| ResNet-18 | Basic block | 128 images | −4.5% | −3.2% | −1.3% | −7.6% |
+| ResNet-50 | Bottleneck block | 32 images | +14.4% | +14.6% | −0.2% | +31.1% |
+| MobileNetV2 | Inverted residual | 32 images | −95.5% | −95.4% | −3.4% | −99.8% |
+| EfficientNet-B0 | MBConv block | 32 images | −94.5% | −94.5% | −0.2% | −99.7% |
+| ConvNeXt-T | ConvNeXt block | 32 images | −96.9% | −96.9% | +0.7% | −99.9% |
+
+
+What the power column explains:
+
+- **Most cases run at the A40's 300 W power limit.** There, energy is roughly runtime × 300 W, so the faster candidate is also the cheaper one. That is why the allowance rarely changes the winner.
+- **Slower but cheaper happens only below the power limit.** Three splits saved energy while running longer, each because it drew clearly less power:
+
+  | Model | Input size | Split runtime | Split power | Split energy |
+  |---|---|---|---|---|
+  | Gemma-2 sampling | 8 rows | +3.1% | −11.6% | −8.9% |
+  | FLAN-T5-small FFN | 256 tokens | +2.6% | −7.1% | −4.6% |
+  | DINOv2-small layer | 1 image | +5.5% | −7.3% | −2.2% |
+
+  Only DINOv2's slowdown is above 5%, so only DINOv2 needs the larger allowance.
+- **Going faster can win even at higher power.** GPT-2 MLP at 32 tokens: the split draws 11.2% more power but finishes 19.4% sooner. ResNet-18 at 8 images: 8.0% more power, 35.6% sooner.
+- **At large sizes a split can draw less power and still lose.** Gemma-2 sampling at 32 and 128 rows: the splits draw 8% to 11% less power but run 22% to 27% longer, so they use 12% to 14% more energy.
 
 ### The winning groupings
 
