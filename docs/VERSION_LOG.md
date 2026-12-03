@@ -846,9 +846,66 @@ In v11, all six default-compiler layers (`qwen25_layer`, `gpt2_mlp`, `gpt2_block
 - **Cause:** under full fusion, the depthwise conv goes to Inductor's generic Triton convolution template, which is very slow for depthwise.
 - **Decision:** keep these workloads and report the caveat. The direction (keep the depthwise conv on cuDNN) is real, but the size of the effect reflects a weak kernel rather than the cost of fusion. Inductor's own autotuning (ATEN + TRITON) would not choose that kernel.
 
+#### Pilot windows that never reached their target
+- **Symptom:** `gpt2_block` at 256 tokens ended "incomplete": one candidate (`p1110_graph`) had no valid timing in round 1, so no validation pass and no verdict.
+- **Cause:** `calibrate_iterations` aimed at exactly 1.25 x the window and accepted at 1.25 x or more. With CUDA Graph replay the kernel times are so steady that every pilot landed a hair short (3.74997 s against 3.75 s), adding only a few iterations per pilot until the 12-pilot limit.
+- **Fix:** aim at 1.3 x (acceptance stays at 1.25 x); windows are about 4% longer, the minimum is unchanged. The case was rerun (job 104366) and completed.
+
+### Results (full pipeline: both passes, frozen verdict rule)
+
+Setup: A40, torch 2.15.0, bf16, `fuse_epilogue`. Twelve workloads ran on up to three A40s at once through `scripts/worker.sh`, 2026-12-02 10:50–18:00. "Best split vs full" is the energy of the best partial or separate grouping compared with the best full fusion, in the same execution mode. The verdict is at the 5% allowance, and it is the same at 10% and 15% except for DINOv2 at b1.
+
+| Workload | Case | Verdict | Best split vs full | 95% CI low | 95% CI high | Replay vs ordinary | Chosen vs eager |
+|---|---|---|---|---|---|---|---|
+| gpt2_mlp | decode_b32 | partial wins | −10.3% | −11.7% | −9.2% | −74.6% | −78.2% |
+| gpt2_mlp | t256 | partial wins | −6.7% | −7.1% | −5.7% | −53.4% | −61.6% |
+| gpt2_mlp | t1024 | full fusion wins | +5.2% | +4.5% | +6.4% | −0.3% | −55.2% |
+| gpt2_block | t256 | partial wins | −2.6% | −2.8% | −1.4% | −53.1% | −60.2% |
+| gpt2_block | prefill_b4_s512 | tie, so full fusion | +0.3% | −1.0% | +0.8% | −1.6% | −49.3% |
+| qwen25_layer | t256 | partial wins | −4.9% | −5.7% | −4.3% | −46.1% | −69.3% |
+| qwen25_layer | prefill_b4_s512 | tie, so full fusion | −0.9% | −1.4% | +0.5% | −1.2% | −37.4% |
+| t5_ffn | t256 | partial wins | −5.3% | −5.6% | −3.9% | −81.3% | −87.5% |
+| t5_ffn | b8_s512 | tie, so full fusion | −0.3% | −1.1% | 0.0% | −0.8% | −67.9% |
+| vit_layer | b1 | partial wins | −5.3% | −5.9% | −4.4% | −54.9% | −51.0% |
+| vit_layer | b64 | tie, so full fusion | −0.1% | −0.5% | +0.3% | −0.2% | −10.8% |
+| clip_vision_layer | b4 | partial wins | −3.9% | −5.0% | −3.0% | −55.2% | −57.0% |
+| clip_vision_layer | b256 | full fusion (lowest) | +0.1% | −1.0% | +0.3% | −1.4% | −35.0% |
+| dinov2_layer | b1 | tie, so full fusion | −0.8% | −1.4% | −0.4% | −52.1% | −72.3% |
+| dinov2_layer | b64 | tie, so full fusion | −0.1% | −0.2% | +0.3% | −1.3% | −26.2% |
+| resnet18_block | b8 | separate wins | −30.5% | −30.8% | −30.0% | −56.0% | −49.0% |
+| resnet18_block | b128 | separate wins | −4.9% | −5.7% | −4.6% | −0.7% | −23.3% |
+| resnet50_bottleneck | b32 | full fusion wins | +14.2% | +14.0% | +14.9% | −0.9% | −49.5% |
+| mobilenetv2_block | b32 | partial wins (caveat) | −95.5% | −95.6% | −95.5% | −0.4% | −27.6% |
+| efficientnet_mbconv | b32 | partial wins (caveat) | −94.5% | −94.5% | −94.5% | −0.3% | −24.6% |
+| convnext_block | b32 | partial wins (caveat) | −96.9% | −97.0% | −96.9% | −1.2% | −55.8% |
+
+DINOv2 at b1 by allowance:
+
+| Allowance | Verdict | Best split vs full | 95% CI low | 95% CI high | Slowdown vs fastest |
+|---|---|---|---|---|---|
+| 5% | tie, so full fusion | −0.8% | −1.4% | −0.4% | 0.3% |
+| 10% | partial wins | −1.8% | −2.8% | −1.1% | 5.6% |
+| 15% | partial wins | −1.8% | −2.8% | −1.1% | 5.6% |
+
+The 10% winner, `[attn+norm][fc1+act][fc2][residual]_replay`, is about 5% slower than full fusion but draws less power: 182 W and 179 W against 194 W and 193 W in the two passes. Its energy is 11.47 and 11.30 mJ, against 11.58 and 11.55 mJ for full fusion.
+
+The files are in `results/<workload>/<case>/`.
+
+### Findings
+
+- **Partial fusion wins significantly in six of the twelve workloads at small sizes:** gpt2_mlp, gpt2_block, qwen25_layer, t5_ffn, vit_layer and clip_vision_layer, saving 2.6–10.3%. With the v11 workloads (gemma2_sampling, smollm2_17b_mlp), that makes eight real-model layers.
+  - Every transformer winner keeps the first projection fused with its activation and the second projection alone on cuBLAS, as predicted.
+- **The winner flips with size in all six.** At the large size full fusion wins or ties. In gpt2_mlp, full fusion wins significantly at 1024 tokens (+5.2%).
+- **Each method wins somewhere:**
+  - fully separate wins in resnet18_block, at both sizes;
+  - full fusion wins in resnet50_bottleneck, by 14.2%, against the conv hypothesis;
+  - full fusion also wins in gpt2_mlp at 1024 tokens.
+- **The allowance matters below the power cap.** DINOv2 at b1 is the clearest case where the lowest-energy candidate is not the fastest.
+- **Screens overstate.** CLIP shrank from −11.4% in the screen to −3.9% in the full run, and DINOv2 at b1 from −6.0% to −0.8% at 5%. T5 grew from −2.2% to −5.3%.
+- **The depthwise nets (22–24) are reported with the caveat above:** the margin reflects Inductor's Triton depthwise kernel, not the cost of fusion.
+
 ### Open issues / next step
 
-- **Full pipeline runs of the twelve workloads** (both passes, frozen verdict rule) are running through the work queue. Report what holds; screen margins may shrink, as the v11 probes did.
 - **Compare against Inductor max-autotune** (ATEN + TRITON, benchmark-driven epilogue fusion) as a strong full-fusion baseline. Without it, a reviewer can call the fused-GEMM rule a strawman.
 - **Workload selection.** Stages and sizes were chosen by screening: the claim is that these regimes exist, not how common they are.
 

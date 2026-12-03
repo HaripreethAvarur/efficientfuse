@@ -60,7 +60,10 @@ def calibrate_iterations(
             return {"status": "ready", "reason": None, "pilots": pilots, "iterations": iterations}
         if iterations >= max_iterations:
             break
-        estimate = math.ceil(iterations * window_seconds * 1.25 / trial.elapsed_seconds)
+        # Aim above the 1.25x acceptance line: aiming exactly at it can land a hair short every
+        # time with very steady kernels (CUDA Graph replay), adding only a few iterations per
+        # pilot until the pilot limit is reached.
+        estimate = math.ceil(iterations * window_seconds * 1.3 / trial.elapsed_seconds)
         iterations = min(max_iterations, max(iterations + 1, min(iterations * 10, estimate)))
     return {
         "status": "failed",

@@ -1,0 +1,4 @@
+workload,case,allowance,verdict,chosen,category,mode,best_split,split_vs_full_pct,split_ci_low_pct,split_ci_high_pct,replay_vs_ordinary_pct,replay_significant,fastest,slowdown_vs_fastest_pct,energy_vs_fastest_pct,energy_vs_best_full_pct,energy_vs_eager_pct,passes
+dinov2_layer,b1,5%,tie: full fusion is enough,full_replay,full,replay,[attn+norm][fc1+act][fc2+residual]_replay,-0.8,-1.4,-0.4,-52.1,yes,[attn+norm+fc1+act][fc2+residual]_replay,0.3,-0.1,0.0,-72.3,2
+dinov2_layer,b1,10%,partial wins,[attn+norm][fc1+act][fc2][residual]_replay,partial,replay,[attn+norm][fc1+act][fc2][residual]_replay,-1.8,-2.8,-1.1,-72.1,yes,[attn+norm+fc1+act][fc2+residual]_replay,5.6,-2.3,-2.2,-72.9,2
+dinov2_layer,b1,15%,partial wins,[attn+norm][fc1+act][fc2][residual]_replay,partial,replay,[attn+norm][fc1+act][fc2][residual]_replay,-1.8,-2.8,-1.1,-72.1,yes,[attn+norm+fc1+act][fc2+residual]_replay,5.6,-2.3,-2.2,-72.9,2
