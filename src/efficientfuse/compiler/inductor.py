@@ -22,6 +22,7 @@ class CompilerConfig:
     # convolution template (needed to fuse the neighbouring operations into it); a group holding
     # only the GEMM or convolution keeps cuBLAS or cuDNN.
     gemm_backend: str = "default"
+    relax_triton: bool = False
 
     def options(self, available_options) -> dict:
         """Options shared by every group (fuse_epilogue adds per-group options; see group_options)."""
@@ -59,11 +60,14 @@ class CompilerConfig:
         has_conv = any(kind in CONV_KINDS for kind in kinds)
         if not (has_gemm or has_conv) or len(kinds) == 1:
             return dict(base)
-        options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "TRITON"}
+        # relax_triton lets Inductor benchmark the library kernel (ATEN) against the Triton
+        # template; otherwise the fused GEMM or convolution must use the Triton template.
+        backends = "ATEN,TRITON" if self.relax_triton else "TRITON"
+        options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": backends}
         if has_conv:
             # Without ATEN, Inductor uses its Triton convolution template where it applies
             # (and falls back to cuDNN where no template applies).
-            options["max_autotune_conv_backends"] = "TRITON"
+            options["max_autotune_conv_backends"] = backends
         return options
 
 

@@ -20,6 +20,19 @@ WORKLOAD = Workload(
     gemm_backend="fuse_epilogue",
     rtol=2e-2,
     atol=2e-2,
+    case_overrides={
+        "b1": {
+            "gemm_backend": "fuse_epilogue",
+            "relax_triton": True,
+            "stages": [
+                ("attn+norm", "layernorm_before"),
+                ("fc1", "mlp.fc1"),
+                ("act", "mlp.activation_fn"),
+                ("fc2", "mlp.fc2"),
+                ("residual", "@add"),
+            ],
+        },
+    },
     check_case={"batch": 1},
     why="The standard vision transformer block; 197-token rows keep attention small and the "
     "LayerNorm/residual traffic relatively large.",

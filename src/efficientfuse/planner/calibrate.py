@@ -71,6 +71,7 @@ class ExperimentContext:
             config=CompilerConfig(
                 str(Path(path) / "compiler") if self.config.compiler_artifacts else None,
                 gemm_backend=self.config.gemm_backend,
+                relax_triton=getattr(self.config, "relax_triton", False),
             ),
             allow_cpu=self.config.device == "cpu",
             warmup_iterations=self.config.warmup_iterations,
@@ -137,7 +138,8 @@ def create_context(config, case, *, exclusive_gpu=False):
     )
 
 
-def benchmark_context(context, output, *, validation=False, exclusive_gpu=False, progress=None):
+def benchmark_context(context, output, *, validation=False, exclusive_gpu=False, progress=None,
+                      retry_short_windows=False):
     output = Path(output)
     config = context.config.measurement(validation=validation)
     requested = [(c.id, "candidate") for c in context.candidates]
@@ -171,6 +173,7 @@ def benchmark_context(context, output, *, validation=False, exclusive_gpu=False,
             energy_meter=meter,
             output_path=output,
             progress=progress,
+            retry_short_windows=retry_short_windows,
         )
     finally:
         meter.close()

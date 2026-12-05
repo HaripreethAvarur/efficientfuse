@@ -137,6 +137,7 @@ def run_measurements(
     energy_meter=None,
     output_path="results/measurement.json",
     progress=None,
+    retry_short_windows=False,
 ):
     """Rebuild/close one executor at a time and checkpoint every attempted slot.
 
@@ -289,28 +290,33 @@ def run_measurements(
                             perf_counter() - preparation_start
                         )
                         count = iterations_by_candidate[candidate_id]
-                        if kind == "timing":
-                            before = meter.snapshot()
-                            trial = measure_timing(executor, inputs, count)
-                            trial.environment_before, trial.environment_after = (
-                                before,
-                                meter.snapshot(),
-                            )
-                            # An asserted exclusive allocation with observable
-                            # contention invalidates timing as well as energy.
-                            if meter.available and meter.exclusive_gpu:
-                                reason = meter.qualification_reason(
-                                    before
-                                ) or meter.qualification_reason(trial.environment_after)
-                                if reason:
-                                    _invalidate(trial, reason)
-                        else:
-                            trial = measure_energy(executor, inputs, count, meter)
-                        if trial.status == "ok" and trial.elapsed_seconds < config.window_seconds:
+                        for window_attempt in range(3 if retry_short_windows else 1):
+                            if kind == "timing":
+                                before = meter.snapshot()
+                                trial = measure_timing(executor, inputs, count)
+                                trial.environment_before, trial.environment_after = before, meter.snapshot()
+                                if meter.available and meter.exclusive_gpu:
+                                    reason = meter.qualification_reason(
+                                        before
+                                    ) or meter.qualification_reason(trial.environment_after)
+                                    if reason:
+                                        _invalidate(trial, reason)
+                            else:
+                                trial = measure_energy(executor, inputs, count, meter)
+                            if trial.status != "ok" or trial.elapsed_seconds >= config.window_seconds:
+                                break
                             _invalidate(
-                                trial,
-                                "Measured window shorter than configured minimum; retained for diagnosis, rerun with longer windows",
+                                trial, "Measured window shorter than configured minimum"
                             )
+                            if not retry_short_windows or window_attempt == 2 or count == config.max_iterations:
+                                break
+                            trial.candidate_id, trial.round_index, trial.order_index = (
+                                candidate_id, round_index, order_index
+                            )
+                            entry.setdefault("short_windows", []).append(trial.to_dict())
+                            checkpoint()
+                            count = min(config.max_iterations, count * 2)
+                            iterations_by_candidate[candidate_id] = count
             except Exception as error:
                 trial.status, trial.reason = "failed", f"{stage}: {type(error).__name__}: {error}"
                 trial.seconds_per_execution = trial.energy_joules_per_execution = None

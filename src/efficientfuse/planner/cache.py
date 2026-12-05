@@ -10,6 +10,7 @@ import tempfile
 
 from efficientfuse.records import fingerprint, portable
 from .select import validate_repeat
+from .unified_selection import validate_unified
 
 
 def write_json_atomic(path, value):
@@ -39,6 +40,14 @@ class CacheLookup:
     decision: dict | None = None
 
 
+def _validate(identity, initial, fresh):
+    policy = identity["policy"]
+    if "unified_rule" in policy:
+        return validate_unified(initial, fresh)
+    return validate_repeat(initial, fresh, latency_tolerance=policy["latency_tolerance"],
+                           exclusion_policy=policy["exclusion_policy"])
+
+
 class DecisionCache:
     def __init__(self, directory="results/decisions"):
         self.directory = Path(directory)
@@ -54,13 +63,7 @@ class DecisionCache:
                 or report["metadata"].get("planner_key") != key
             ):
                 raise ValueError("Evidence belongs to a different planner identity")
-        policy = identity["policy"]
-        validation = validate_repeat(
-            initial_report,
-            validation_report,
-            latency_tolerance=policy["latency_tolerance"],
-            exclusion_policy=policy["exclusion_policy"],
-        )
+        validation = _validate(identity, initial_report, validation_report)
         if validation["status"] != "validated":
             raise ValueError(f"Decision is not validated: {validation['reason']}")
         selected_id = validation["selected_id"]
@@ -121,13 +124,7 @@ class DecisionCache:
                     "planner_identity"
                 ] != portable(identity):
                     raise ValueError("Cached evidence has changed or belongs to another experiment")
-            policy = identity["policy"]
-            validation = validate_repeat(
-                reports["initial"],
-                reports["validation"],
-                latency_tolerance=policy["latency_tolerance"],
-                exclusion_policy=policy["exclusion_policy"],
-            )
+            validation = _validate(identity, reports["initial"], reports["validation"])
             plans = {p["id"]: p for p in identity["candidates"]}
             if (
                 validation["status"] != "validated"

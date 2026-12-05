@@ -72,7 +72,7 @@ def primary_output(value):
 _BOUND = None
 
 
-def bind(model, call=None):
+def bind(model, call=None, *, strict_output=False):
     """Wrap a model or function as a module called with named inputs, returning one tensor.
 
     `call(model, **inputs)` adapts the inputs when the model needs extra arguments. The model is
@@ -84,21 +84,24 @@ def bind(model, call=None):
     if _BOUND is None:
 
         class Bound(torch.nn.Module):
-            def __init__(self, model, call):
+            def __init__(self, model, call, strict_output):
                 super().__init__()
                 if isinstance(model, torch.nn.Module):
                     self.model, self.function = model, None
                 else:
                     self.model, self.function = None, model
                 self.call = call
+                self.strict_output = strict_output
 
             def forward(self, **inputs):
                 target = self.model if self.model is not None else self.function
                 result = self.call(target, **inputs) if self.call else target(**inputs)
+                if self.strict_output and not isinstance(result, torch.Tensor):
+                    raise UnsupportedGraphError("Expected a single tensor output from the inference module")
                 return primary_output(result)
 
         _BOUND = Bound
-    return model if isinstance(model, _BOUND) else _BOUND(model, call)
+    return model if isinstance(model, _BOUND) else _BOUND(model, call, strict_output)
 
 
 def _export(workload, inputs: dict):
