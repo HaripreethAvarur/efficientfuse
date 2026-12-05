@@ -1,6 +1,6 @@
 """Calibrate and load fixed-shape inference executors for caller-supplied modules."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import keyword
 from pathlib import Path
@@ -21,7 +21,7 @@ from efficientfuse.planner.identity import build_identity
 from efficientfuse.planner.unified import StockRoute, UnifiedContext, calibrate_unified
 from efficientfuse.records import fingerprint
 from efficientfuse.workloads.inputs import validate_inputs
-from efficientfuse.workloads.registry import get_definition
+from efficientfuse.workloads.registry import get_definition, get_workload_spec
 from efficientfuse.workloads.specs import TensorSpec, WorkloadSpec
 
 
@@ -141,7 +141,7 @@ def _compiler_identity():
 
 
 def _context(model, inputs, *, workload, search_budget, rounds, seed, rtol, atol,
-             gemm_backend, exclusive_gpu, relax_triton, replay_input_refresh):
+             gemm_backend, exclusive_gpu, relax_triton, replay_input_refresh, case=None):
     import torch
 
     if not isinstance(model, torch.nn.Module):
@@ -167,20 +167,31 @@ def _context(model, inputs, *, workload, search_budget, rounds, seed, rtol, atol
         meter.close()
     if type(search_budget) is not int or search_budget < 1:
         raise ValueError("search_budget must be a positive grouping count including whole")
-    definition = get_definition(workload) if workload is not None else None
+    if case is not None and workload is None:
+        raise ValueError("A catalog case requires a workload name")
+    definition = get_definition(workload, case=case) if workload is not None else None
     name = workload or f"{type(model).__module__}.{type(model).__qualname__}"
     policy = gemm_backend if gemm_backend is not None else definition.gemm_backend if definition else "default"
     rtol = rtol if rtol is not None else definition.rtol if definition else 2e-2
     atol = atol if atol is not None else definition.atol if definition else 2e-3
+    if relax_triton is None:
+        relax_triton = bool(case and policy == definition.gemm_backend and definition.relax_triton)
+    if replay_input_refresh is None:
+        replay_input_refresh = definition.replay_input_refresh if case else "always"
     if relax_triton and policy != "fuse_epilogue":
         raise ValueError("relax_triton requires the fuse_epilogue policy")
     config = _ModuleConfig(
-        workload=name, cases=("inference",), device=device, rounds=rounds, seed=seed,
+        workload=name, cases=(case or "inference",), device=device, rounds=rounds, seed=seed,
         rtol=rtol, atol=atol, max_partitions=search_budget, eager_baseline=False,
         gemm_backend=policy, replay_input_refresh=replay_input_refresh, relax_triton=relax_triton,
     )
-    spec = WorkloadSpec(name, tuple(TensorSpec(s.name, s.shape, s.dtype.removeprefix("torch."))
-                                    for s in contract.tensors), seed, rtol, atol)
+    if case is None:
+        spec = WorkloadSpec(name, tuple(TensorSpec(s.name, s.shape, s.dtype.removeprefix("torch."))
+                                        for s in contract.tensors), seed, rtol, atol)
+    else:
+        catalog_spec = get_workload_spec(workload, case, seed=seed)
+        spec = replace(catalog_spec, inputs=tuple(sorted(catalog_spec.inputs, key=lambda s: s.name)),
+                       rtol=rtol, atol=atol)
     ordered_inputs = {name: inputs[name] for name in names}
     validate_inputs(spec, ordered_inputs)
     target = bind(model, strict_output=True)
@@ -201,12 +212,12 @@ def _context(model, inputs, *, workload, search_budget, rounds, seed, rtol, atol
 
 def prepare(model, example_inputs, *, cache_dir, exclusive_gpu=False, workload=None,
             search_budget=4, rounds=5, seed=0, rtol=None, atol=None, gemm_backend=None,
-            calibrate_on_miss=True, progress=None, relax_triton=False, replay_input_refresh="always",
-            selection="planner"):
+            calibrate_on_miss=True, progress=None, relax_triton=None, replay_input_refresh=None,
+            selection="planner", case=None):
     """Prepare a fixed-shape inference module and cache a validated decision.
 
     Use a named tensor dict. Pass a catalog workload name to retain its stage definitions
-    and defaults. Every candidate is evaluated with the same compiler policy and both modes.
+    and defaults. Pass its case name to use case-specific compiler and replay settings.
     A decision cache hit reconstructs one live executor using the caller's current weights.
     Use selection="unified" to add the four native stock modes to the same latency bound.
     Unified selection uses `rounds` for screening and ten fresh rounds for validation.
@@ -218,7 +229,7 @@ def prepare(model, example_inputs, *, cache_dir, exclusive_gpu=False, workload=N
     context = _context(
         model, example_inputs, workload=workload, search_budget=search_budget, rounds=rounds,
         seed=seed, rtol=rtol, atol=atol, gemm_backend=gemm_backend, exclusive_gpu=exclusive_gpu,
-        relax_triton=relax_triton, replay_input_refresh=replay_input_refresh,
+        relax_triton=relax_triton, replay_input_refresh=replay_input_refresh, case=case,
     )
     if selection == "unified":
         context = UnifiedContext(context)

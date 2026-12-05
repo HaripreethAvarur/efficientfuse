@@ -17,7 +17,7 @@ WORKLOAD = Workload(
         attention_mask=None,
     ),
     inputs=lambda batch, seq: {"hidden_states": (batch, seq, 896)},
-    cases={"prefill_b4_s512": {"batch": 4, "seq": 512}},
+    cases={"t256": {"batch": 1, "seq": 256}, "prefill_b4_s512": {"batch": 4, "seq": 512}},
     stages=[
         ("attn_norm", "input_layernorm"),
         ("attention", "self_attn"),
@@ -27,6 +27,19 @@ WORKLOAD = Workload(
     dtype="bfloat16",
     rtol=2e-2,
     atol=2e-2,
+    case_overrides={
+        "t256": {
+            "gemm_backend": "fuse_epilogue",
+            "relax_triton": True,
+            "stages": [
+                ("attention", "input_layernorm"),
+                ("norm", "post_attention_layernorm"),
+                ("gate_up", "mlp.gate_proj"),
+                ("down", "mlp.down_proj"),
+                ("residual", "@add"),
+            ],
+        },
+    },
     check_case={"batch": 1, "seq": 8},
     why="The most widely deployed small LLM family; same RMSNorm/residual structure as "
     "SmolLM2 with biased projections.",

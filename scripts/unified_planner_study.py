@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
+from textwrap import fill
 import subprocess
 import sys
 from time import perf_counter_ns
@@ -18,6 +19,10 @@ from efficientfuse.planner.unified_selection import eligible
 from efficientfuse.records import summarize_candidate
 
 ROUNDS = 3
+POSTER_CASES = {
+    "vit_layer/b1": ("ViT layer · batch 1", "vit-b1"),
+    "resnet18_block/b8": ("ResNet-18 block · batch 8", "resnet18-b8"),
+}
 
 
 @contextmanager
@@ -152,84 +157,94 @@ def validation_rows(calibration):
     return rows, entries
 
 
-def preview(directory, calibration):
+def preview(directory, calibration, *, case):
+    """Plot fresh measurements and highlight only the route in the saved decision."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    title, stem = POSTER_CASES[case]
+    decision_path = calibration.get("decision_path")
+    if decision_path and Path(decision_path).is_file():
+        calibration = read_json(decision_path)
     rows, entries = validation_rows(calibration)
-    fastest, limit, feasible = eligible(rows) if rows else (None, None, [])
     validation = calibration.get("validation", {})
-    selected = validation.get("selected_id")
-    whole = next((cid for cid, row in entries.items()
-                  if row["family"] == "planner" and row["group_count"] == 1 and row["execution_mode"] == "graph"), None)
-    split = min((cid for cid in feasible if entries[cid]["family"] == "planner"
-                 and entries[cid]["group_count"] > 1 and entries[cid]["execution_mode"] == "graph"),
-                key=lambda cid: (rows[cid]["joules"], rows[cid]["seconds"], cid), default=None)
-    plot = {cid: "stock " + row["stock_mode"] for cid, row in entries.items() if row["family"] == "stock"}
-    if whole:
-        plot[whole] = "EnergyFuse whole + replay"
-    if split:
-        plot[split] = f"Best eligible split + replay ({split})"
-    if selected:
-        plot.setdefault(selected, f"Validated route ({selected})")
+    selected = calibration.get("selected_id") if calibration.get("status") == "validated" else None
+    limit = validation.get("runtime_limit_seconds")
+    provisional_limit = limit is None and bool(rows)
+    if provisional_limit:
+        _, limit, _ = eligible(rows)
 
-    fig, ax = plt.subplots(figsize=(8.9, 5.5), layout="constrained")
-    if rows:
-        ax.scatter([d["seconds"] * 1e6 for d in rows.values()],
-                   [d["joules"] * 1e3 for d in rows.values()],
-                   s=19, alpha=.38, color="0.55", label="Other measured candidates")
-        ax.axvline(limit * 1e6, linestyle="--", color="0.35", label="5% runtime cutoff")
-    missing = []
-    offsets = [(8, 9), (8, -13), (-8, 10), (-8, -16), (26, -22), (26, 20), (26, -1)]
-    for i, (cid, label) in enumerate(plot.items()):
-        if cid not in rows:
-            missing.append(label)
-            continue
-        row = rows[cid]
-        x, y = row["seconds"] * 1e6, row["joules"] * 1e3
-        color = "tab:blue" if row["family"] == "stock" else "tab:green"
-        ax.scatter(x, y, s=62, color=color, zorder=3)
-        if cid == selected:
-            ax.scatter(x, y, s=205, marker="*", color="tab:orange", edgecolor="black",
-                       linewidth=.7, zorder=4, label="Validated deployment")
-        dx, dy = offsets[i % len(offsets)]
-        ax.annotate(label, (x, y), xytext=(dx, dy), textcoords="offset points",
-                    ha="right" if dx < 0 else "left", fontsize=8,
-                    arrowprops={"arrowstyle": "-", "color": "0.45", "lw": .65})
-    if missing:
-        ax.text(.99, .04, "Unavailable: " + ", ".join(missing), transform=ax.transAxes,
-                ha="right", fontsize=8, wrap=True)
-    caption = (f"Validated route: {selected}." if selected else "No validated deployment choice.")
-    if calibration.get("verdict") == "planner_latency":
-        caption += " No stock mode met the runtime cutoff."
-    if calibration.get("verdict") == "inconclusive" or calibration.get("status") == "inconclusive":
-        caption += " Energy comparison inconclusive."
-    if calibration.get("status") == "incomplete":
-        caption += " Comparison incomplete. The cutoff uses available readings."
-    if split is None:
-        caption += " No eligible split + replay in the available readings."
-    ax.set(title="ViT layer · batch 1 · fresh validation", xlabel="Median runtime (µs/call)",
-           ylabel="Median GPU energy (mJ/call)")
-    ax.margins(x=.17, y=.18)
-    ax.grid(alpha=.25)
-    if rows:
-        ax.legend(loc="upper left", fontsize=8)
-    fig.supxlabel(caption, fontsize=8)
-    for ext in ("png", "pdf"):
-        path = directory / f"vit-b1-validation.{ext}"
-        fig.savefig(path, dpi=210)
-        print(path.resolve(), flush=True)
+    fig, (legend_ax, ax) = plt.subplots(
+        2, 1, figsize=(11, 6.5), layout="constrained", gridspec_kw={"height_ratios": [.10, 1]},
+    )
+    legend_ax.set_axis_off()
+    styles = (
+        ("planner", "EnergyFuse candidates", "#2374B5", "o"),
+        ("stock", "Stock torch.compile modes", "#783EAD", "D"),
+    )
+    for family, label, color, marker in styles:
+        points = [row for cid, row in entries.items()
+                  if cid != selected and cid in rows and row["family"] == family]
+        ax.scatter([p["runtime_us"] for p in points], [p["energy_mj"] for p in points],
+                   label=label, marker=marker, color=color, s=76, alpha=.60, linewidths=0, zorder=3)
+    if limit is not None:
+        ax.axvline(limit * 1e6, color="#68707D", linestyle="--", linewidth=1.1,
+                   label="5% runtime limit", zorder=2)
+
+    reason = calibration.get("reason") or validation.get("reason")
+    if selected in rows:
+        point = entries[selected]
+        x, y = point["runtime_us"], point["energy_mj"]
+        if point["family"] == "stock":
+            name = f"stock {point['stock_mode']}"
+        else:
+            grouping = "whole layer" if point["group_count"] == 1 else "split"
+            execution = "replay" if point["execution_mode"] == "graph" else "ordinary launch"
+            name = f"{grouping} + {execution}"
+        ax.scatter([x], [y], marker="*", s=370, color="#F28B20", edgecolors="#262634",
+                   linewidths=1.3, label="Selected deployment route", zorder=5)
+        xmin, xmax = ax.get_xlim()
+        right = x < (xmin + xmax) / 2
+        ax.annotate(f"Selected: {name} · {x:.2f} µs · {y:.2f} mJ", (x, y),
+                    xytext=(14 if right else -14, 15), textcoords="offset points",
+                    ha="left" if right else "right", va="bottom", fontsize=12, weight="bold",
+                    bbox={"facecolor": "white", "edgecolor": "none", "alpha": .92, "pad": 3}, zorder=6)
+        caption = f"Plan {selected}. {reason or 'Validated deployment choice'}"
+    else:
+        caption = "No deployment route validated."
+        if reason:
+            caption += f" {reason}"
+    if provisional_limit:
+        caption = caption.rstrip(".") + ". The limit uses the available valid readings."
+    fig.suptitle(f"{title} · fresh validation", x=.075, ha="left", fontsize=22, weight="bold")
+    ax.set_xlabel("Median runtime (µs/call)", fontsize=15, labelpad=9)
+    ax.set_ylabel("Median GPU energy (mJ/call)", fontsize=15, labelpad=9)
+    ax.tick_params(labelsize=12)
+    ax.margins(x=.10, y=.15)
+    ax.grid(color="#DCE2E9", linewidth=.7, alpha=.8)
+    ax.set_axisbelow(True)
+    handles, labels = ax.get_legend_handles_labels()
+    order = [0, 1, len(handles) - 1, 2] if selected in rows and limit is not None else range(len(handles))
+    legend_ax.legend([handles[i] for i in order], [labels[i] for i in order],
+                     loc="center left", ncols=len(handles), fontsize=11, markerscale=.78,
+                     frameon=False, borderaxespad=0)
+    fig.supxlabel(fill(caption.rstrip(".") + ".", width=120), fontsize=11, color="#333946")
+    with matplotlib.rc_context({"pdf.fonttype": 42}):
+        for ext in ("png", "pdf"):
+            path = Path(directory) / f"{stem}-validation-poster.{ext}"
+            fig.savefig(path, dpi=260)
+            print(path.resolve(), flush=True)
     plt.close(fig)
 
 
-def render(root):
+def render(root, selected_cases=None):
     cases, implementations = [], []
     for row in winners():
         case = key(row)
         summaries = sorted((root / case).glob("attempt-*/summary.json"))
         summary = read_json(summaries[-1]) if summaries else {}
-        if not summary and case != "vit_layer/b1" and not (root / case).exists():
+        if not summary and not (root / case).exists() and case not in (selected_cases or ()):
             continue
         a, b = summary.get("A") or {}, summary.get("B") or {}
         cal = a.get("calibration") or {}
@@ -302,6 +317,10 @@ def main():
     parser.add_argument("--published", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--case", action="append")
+    parser.add_argument("--completed-from", action="append", default=[], type=Path,
+                        help="skip cases with saved outcomes under another unified results root")
+    parser.add_argument("--plan-only", action="store_true",
+                        help="list completed and pending cases without starting workers")
     parser.add_argument("--recover-validated", action="store_true",
                         help="Finish verification for a saved GPU decision after the study worker exited")
     parser.add_argument("--worker")
@@ -317,15 +336,39 @@ def main():
         worker(args)
         return
 
+    for root in args.completed_from:
+        if not root.is_dir():
+            parser.error(f"Completed results root is not a directory: {root}")
     known = set(key(row) for row in winners())
     if args.case and set(args.case) - known:
         parser.error("Unknown case")
-    args.output.mkdir(parents=True, exist_ok=True)
-    render(args.output)
+    pending = []
     for row in winners():
         case = key(row)
         if args.case and case not in args.case:
             continue
+        roots = list(args.completed_from)
+        if not args.recover_validated:
+            roots.append(args.output)
+        completed = next((summary for root in roots for summary in
+                          sorted((root / case).glob("attempt-*/summary.json"), reverse=True)
+                          if read_json(summary).get("status") in {"validated", "inconclusive", "incomplete"}),
+                         None)
+        if completed:
+            print(f"Skip completed {case}: {completed.resolve()}", flush=True)
+        else:
+            pending.append(case)
+    if args.plan_only:
+        for case in pending:
+            print(f"Pending {case}")
+        print(f"{len(pending)} case(s) pending")
+        return
+    if not pending:
+        return
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    render(args.output, args.case)
+    for case in pending:
         base = args.output / case
         attempts = sorted(base.glob("attempt-*"))
         last = attempts[-1] if attempts else None
@@ -360,8 +403,8 @@ def main():
         summary = {}
         try:
             a = summary["A"] = launch("A")
-            if case == "vit_layer/b1":
-                preview(directory, a.get("calibration") or {})
+            if case in POSTER_CASES:
+                preview(directory, a.get("calibration") or {}, case=case)
             summary["status"] = a["status"]
             summary["reason"] = a.get("reason")
             if a["status"] == "validated":
@@ -374,7 +417,7 @@ def main():
         if args.recover_validated and prior.exists():
             write_json_atomic(directory / "pre-recovery-summary.json", read_json(prior))
         write_json_atomic(directory / "summary.json", summary)
-        render(args.output)
+        render(args.output, args.case)
         print(f"{case}: {summary['status']}", flush=True)
 
 

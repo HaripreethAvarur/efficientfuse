@@ -8,11 +8,17 @@ WORKLOAD = Workload(
     source="torchvision resnet18 (ImageNet): layer1.0",
     build=lambda batch: models.torchvision("resnet18", "layer1.0"),
     inputs=lambda batch: {"x": (batch, 64, 56, 56)},
-    cases={"b32": {"batch": 32}, "b128": {"batch": 128}},
+    cases={"b8": {"batch": 8}, "b32": {"batch": 32}, "b128": {"batch": 128}},
     stages=[("conv1", "conv1"), ("bn1+relu", "bn1"), ("conv2", "conv2"), ("bn2+add+relu", "bn2")],
     dtype="bfloat16",
     rtol=2e-2,
     atol=2e-2,
+    case_overrides={
+        "b8": {
+            "gemm_backend": "fuse_epilogue",
+            "relax_triton": True,
+        },
+    },
     check_case={"batch": 1},
     why="BatchNorm+ReLU are elementwise epilogues on large feature maps; where they are fused "
     "decides how many times each map crosses memory.",
