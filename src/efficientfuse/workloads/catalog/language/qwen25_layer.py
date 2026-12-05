@@ -29,6 +29,19 @@ WORKLOAD = Workload(
     gemm_backend="fuse_epilogue",
     rtol=2e-2,
     atol=2e-2,
+    case_overrides={
+        "t256": {
+            "gemm_backend": "fuse_epilogue",
+            "relax_triton": True,
+            "stages": [
+                ("attention", "input_layernorm"),
+                ("norm", "post_attention_layernorm"),
+                ("gate_up", "mlp.gate_proj"),
+                ("down", "mlp.down_proj"),
+                ("residual", "@add"),
+            ],
+        },
+    },
     check_case={"batch": 1, "seq": 8},
     why="The most widely deployed small LLM family; same RMSNorm/residual structure as "
     "SmolLM2 with biased projections.",

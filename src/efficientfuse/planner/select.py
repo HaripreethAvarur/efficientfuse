@@ -81,7 +81,6 @@ def _identity_checks(report):
             raise ValueError("Current measurement environment differs from the planner identity")
         experiment = identity["experiment"]
         for key in (
-            "rounds",
             "window_seconds",
             "warmup_iterations",
             "max_iterations",
@@ -90,6 +89,9 @@ def _identity_checks(report):
         ):
             if report["config"][key] != experiment[key]:
                 raise ValueError("Measurement configuration differs from the planner identity")
+        if ("unified_rule" not in identity["policy"]
+                and report["config"]["rounds"] != experiment["rounds"]):
+            raise ValueError("Measurement round count differs from the planner identity")
         if report["config"]["seed"] not in (experiment["seed"], experiment["seed"] + 1):
             raise ValueError("Measurement shuffle seed differs from calibration/validation policy")
         expected = {item["id"] for item in identity["candidates"]}

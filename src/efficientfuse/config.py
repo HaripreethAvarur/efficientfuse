@@ -1,6 +1,7 @@
 """Strict experiment configuration: every setting that defines one measurement run."""
 
 from dataclasses import asdict, dataclass, fields, replace
+from typing import ClassVar
 import math
 import re
 
@@ -11,6 +12,7 @@ from .workloads.registry import workload_names
 
 @dataclass(frozen=True)
 class ExperimentConfig:
+    _require_catalog: ClassVar[bool] = True
     workload: str = "w1"
     cases: tuple = ("32x256",)  # case labels from the workload's catalog file (or MxN)
     device: str = "cuda:0"
@@ -38,7 +40,7 @@ class ExperimentConfig:
     replay_input_refresh: str = "always"
 
     def __post_init__(self):
-        if self.workload not in workload_names():
+        if self._require_catalog and self.workload not in workload_names():
             raise ValueError(f"Unknown workload {self.workload!r}")
         if (
             not isinstance(self.cases, tuple)

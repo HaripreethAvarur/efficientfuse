@@ -5,7 +5,7 @@ is run with `python main.py run bert_layer`, and its results go to results/bert_
 folder is its group (baselines, language, vision, speech, diffusion).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import importlib
 from pathlib import Path
 import re
@@ -32,6 +32,9 @@ class Workload:
     source: str = ""  # where the layer comes from, e.g. "google-bert/bert-base-uncased: layer 0"
     why: str = ""  # the hypothesis: why splitting might beat full fusion here
     check_case: dict = field(default_factory=dict)  # smaller case for the CPU check, if needed
+    replay_input_refresh: str = "on_change"
+    relax_triton: bool = False
+    case_overrides: dict = field(default_factory=dict)  # case-specific compiler policy or stages
 
 
 def matrix_cases(*shapes):
@@ -73,14 +76,16 @@ def groups():
     return tuple(dict.fromkeys(group_of(name) for name in workload_names()))
 
 
-def get_definition(name):
+def get_definition(name, *, case=None):
     files = _files()
     if name not in files:
-        raise ValueError(f"Unknown workload {name!r}; run `python main.py list`")
+        raise ValueError(f"Unknown workload {name!r}; run `efficientfuse list`")
     module = f"efficientfuse.workloads.catalog.{files[name].parent.name}.{name}"
     definition = getattr(importlib.import_module(module), "WORKLOAD", None)
     if not isinstance(definition, Workload):
         raise TypeError(f"{files[name]} must define WORKLOAD = Workload(...)")
+    if case in definition.case_overrides:
+        return replace(definition, **definition.case_overrides[case])
     return definition
 
 
@@ -97,7 +102,7 @@ def case_params(name, case):
 
 
 def get_workload_spec(name, case, *, seed=0, params=None):
-    definition = get_definition(name)
+    definition = get_definition(name, case=case)
     params = params or case_params(name, case)
     inputs = tuple(
         TensorSpec(key, tuple(shape), "int64" if key in definition.int_inputs else definition.dtype)
@@ -112,7 +117,7 @@ def get_workload(name, case, *, device="cpu", params=None):
 
     from efficientfuse.graph.capture import bind
 
-    definition = get_definition(name)
+    definition = get_definition(name, case=case)
     model = definition.build(**(params or case_params(name, case)))
     if isinstance(model, torch.nn.Module):
         model = model.eval().to(device=device, dtype=getattr(torch, definition.dtype))

@@ -494,3 +494,75 @@ EFFICIENTFUSE_CHECK_ALL=1 python -m unittest discover -s tests         # also ev
 EFFICIENTFUSE_RUN_GPU_TESTS=1 EFFICIENTFUSE_EXCLUSIVE_GPU=1 \
   python -m unittest discover -s tests/gpu -t .                        # on a reserved GPU
 ```
+
+## Quick start from the command line
+
+Install from a checkout with a CUDA-enabled PyTorch environment. The catalog
+extra installs the model loaders and NVML bindings. Model checkpoints are
+downloaded into the usual Hugging Face or PyTorch caches on first use.
+
+```bash
+python -m pip install '.[catalog]'
+efficientfuse list
+efficientfuse prepare --workload qwen25_layer --case t256 --exclusive-gpu
+efficientfuse prepare --workload bert_layer --case b8_s128 --exclusive-gpu
+efficientfuse prepare --workload qwen25_layer --case t256 --exclusive-gpu --cache-only
+```
+
+The installed command works from any directory. Reserve a physical GPU for the
+entire command and expose it as CUDA device 0. The first run compares the
+catalog's planner candidates with all four native stock modes, validates the
+choice, and runs one inference on the named example inputs. The cache location
+is printed and defaults to `$XDG_CACHE_HOME/efficientfuse/decisions` or
+`~/.cache/efficientfuse/decisions`. Set `--cache-dir PATH` to use a different
+location. Cache-only mode rebuilds the saved route for a matching specialization
+and exits with a nonzero status on a miss. Keep the workload, case, software,
+compiler configuration, and physical GPU the same to reuse a decision.
+
+## Calibrate once, deploy in a fresh process
+
+Use `efficientfuse.prepare` with a PyTorch inference module and a flat dictionary of
+named CUDA tensors. The caller owns the exclusive physical GPU allocation.
+
+```python
+from efficientfuse import prepare
+
+with prepare(model.eval(), {"x": example}, cache_dir="decisions", exclusive_gpu=True) as executor:
+    output = executor.run({"x": new_batch})
+    print(executor.cache_status, executor.selected_groups, executor.execution_mode)
+```
+
+Run the same setup in a fresh Python process to reuse a validated decision. On a miss,
+the planner measures ordinary launch and whole-plan CUDA Graph replay, uses the 5%
+runtime allowance and independently repeats validation. On a hit, it exports the graph
+to verify its identity, then reconstructs just the saved candidate. The decision and
+its validation evidence are JSON. Compiled callables, device buffers and CUDA Graphs
+are rebuilt in the serving process. Keep the returned executor alive to reuse those
+objects across calls. `candidates_prepared` counts the deployment reconstruction.
+On a miss the separate `calibration` field contains the search and validation evidence.
+
+`search_budget` caps the number of groupings (two execution modes each) and always
+includes whole. For an unregistered module the existing exporter forms a stage at each
+non-shape operation and attaches shape-only operations to neighboring stages. The
+planner samples evenly spaced single cuts between stages within the budget. The
+partition builder carries every value used downstream across a cut, including fan-out
+and residual edges. Pass `workload="gemma2_sampling"` or another catalog name to
+retain its stage definitions and compiler/tolerance defaults. Catalog cases enumerate
+all groupings when they fit the budget and use the same bounded rule otherwise.
+The existing catalog loader can supply adapters when a registered workload needs one.
+
+The cache identity includes the exported graph, tensor bytes and layouts of its
+captured constants and weights, input names, shapes, strides, dtypes and device,
+GPU UUID, software versions, compiler options, and planner policy. Input values
+can vary within a signature. Prepare again after changing model state or inputs'
+signature. Use `calibrate_on_miss=False` for a deployment that should only load a
+previously validated decision. `PreparationError` exposes cache misses, invalid
+evidence and inconclusive calibration through `status`, `reason`, and `evidence`.
+Unsupported capture includes the underlying export error.
+
+The fixed inference contract requires an eval-mode module, a deterministic exportable
+graph, named contiguous ordinary tensors on one NVIDIA CUDA device, and one tensor
+output for custom modules. Nested inputs, dynamic shapes, training, state mutation,
+autocast and concurrent/cross-stream execution are outside this contract. Keep weights
+and buffers unchanged while an executor is live. Replay output storage is borrowed
+until the next call or close. Clone outputs that need to outlive it.
