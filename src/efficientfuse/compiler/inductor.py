@@ -20,6 +20,7 @@ class CompilerConfig:
     # a group that fuses a GEMM with other operations uses a Triton GEMM (needed to fuse the
     # epilogue into it); a group holding only the GEMM keeps cuBLAS.
     gemm_backend: str = "default"
+    relax_triton: bool = False
 
     def options(self, available_options) -> dict:
         """Options shared by every group (fuse_epilogue adds per-group options; see group_options)."""
@@ -54,6 +55,14 @@ class CompilerConfig:
             if node.op == "call_function" and op_kind(node.target) not in SHAPE_ONLY
         ]
         has_gemm = any(kind in GEMM_KINDS for kind in kinds)
+        if self.relax_triton:
+            has_conv = any(kind in {"convolution", "conv1d", "conv2d", "conv3d"} for kind in kinds)
+            if len(kinds) <= 1 or not (has_gemm or has_conv):
+                return dict(base)
+            options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "ATEN,TRITON"}
+            if has_conv:
+                options["max_autotune_conv_backends"] = "ATEN,TRITON"
+            return options
         targets = kinds
         if has_gemm and len(targets) > 1:
             return {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "TRITON"}
