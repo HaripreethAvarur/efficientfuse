@@ -33,7 +33,7 @@ class Workload:
     why: str = ""  # the hypothesis: why splitting might beat full fusion here
     check_case: dict = field(default_factory=dict)  # smaller case for the CPU check, if needed
     replay_input_refresh: str = "on_change"
-    relax_triton: bool = False
+    relax_triton: bool = False  # Accepted in older catalog definitions; no policy effect.
     case_overrides: dict = field(default_factory=dict)  # case-specific compiler policy or stages
 
 

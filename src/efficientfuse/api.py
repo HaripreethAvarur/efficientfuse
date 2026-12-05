@@ -28,7 +28,6 @@ from efficientfuse.workloads.specs import TensorSpec, WorkloadSpec
 @dataclass(frozen=True)
 class _ModuleConfig(ExperimentConfig):
     _require_catalog = False
-    relax_triton: bool = False
 
 
 class PreparationError(RuntimeError):
@@ -141,7 +140,7 @@ def _compiler_identity():
 
 
 def _context(model, inputs, *, workload, search_budget, rounds, seed, rtol, atol,
-             gemm_backend, exclusive_gpu, relax_triton, replay_input_refresh, case=None):
+             gemm_backend, exclusive_gpu, replay_input_refresh, case=None):
     import torch
 
     if not isinstance(model, torch.nn.Module):
@@ -174,16 +173,12 @@ def _context(model, inputs, *, workload, search_budget, rounds, seed, rtol, atol
     policy = gemm_backend if gemm_backend is not None else definition.gemm_backend if definition else "default"
     rtol = rtol if rtol is not None else definition.rtol if definition else 2e-2
     atol = atol if atol is not None else definition.atol if definition else 2e-3
-    if relax_triton is None:
-        relax_triton = bool(case and policy == definition.gemm_backend and definition.relax_triton)
     if replay_input_refresh is None:
         replay_input_refresh = definition.replay_input_refresh if case else "always"
-    if relax_triton and policy != "fuse_epilogue":
-        raise ValueError("relax_triton requires the fuse_epilogue policy")
     config = _ModuleConfig(
         workload=name, cases=(case or "inference",), device=device, rounds=rounds, seed=seed,
         rtol=rtol, atol=atol, max_partitions=search_budget, eager_baseline=False,
-        gemm_backend=policy, replay_input_refresh=replay_input_refresh, relax_triton=relax_triton,
+        gemm_backend=policy, replay_input_refresh=replay_input_refresh,
     )
     if case is None:
         spec = WorkloadSpec(name, tuple(TensorSpec(s.name, s.shape, s.dtype.removeprefix("torch."))
@@ -221,6 +216,7 @@ def prepare(model, example_inputs, *, cache_dir, exclusive_gpu=False, workload=N
     A decision cache hit reconstructs one live executor using the caller's current weights.
     Use selection="unified" to add the four native stock modes to the same latency bound.
     Unified selection uses `rounds` for screening and ten fresh rounds for validation.
+    The legacy `relax_triton` argument has no effect.
     """
     if selection not in ("planner", "unified"):
         raise ValueError("selection must be planner or unified")
@@ -229,7 +225,7 @@ def prepare(model, example_inputs, *, cache_dir, exclusive_gpu=False, workload=N
     context = _context(
         model, example_inputs, workload=workload, search_budget=search_budget, rounds=rounds,
         seed=seed, rtol=rtol, atol=atol, gemm_backend=gemm_backend, exclusive_gpu=exclusive_gpu,
-        relax_triton=relax_triton, replay_input_refresh=replay_input_refresh, case=case,
+        replay_input_refresh=replay_input_refresh, case=case,
     )
     if selection == "unified":
         context = UnifiedContext(context)

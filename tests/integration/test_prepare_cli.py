@@ -81,11 +81,11 @@ class PrepareCliTests(unittest.TestCase):
                 return hidden_states.relu()
 
         model = OnTensor().eval()
-        for workload, case, shape, stages, policy, relaxed in (
+        for workload, case, shape, stages, policy in (
             ("qwen25_layer", "t256", (1, 256, 896),
-             ("attention", "norm", "gate_up", "down", "residual"), "fuse_epilogue", True),
+             ("attention", "norm", "gate_up", "down", "residual"), "fuse_epilogue"),
             ("bert_layer", "b8_s128", (8, 128, 768),
-             ("attention", "attn_out+norm", "ffn_up+gelu", "ffn_down+norm"), "default", False),
+             ("attention", "attn_out+norm", "ffn_up+gelu", "ffn_down+norm"), "default"),
         ):
             with self.subTest(workload=workload):
                 inputs = make_inputs(get_workload_spec(workload, case))
@@ -103,16 +103,14 @@ class PrepareCliTests(unittest.TestCase):
                     context = _context(
                         model, inputs, workload=workload, case=case, search_budget=32,
                         rounds=3, seed=0, rtol=None, atol=None, gemm_backend=None,
-                        exclusive_gpu=True, relax_triton=None, replay_input_refresh=None,
+                        exclusive_gpu=True, replay_input_refresh=None,
                     )
                 self.assertEqual(tuple(name for name, _ in capture.call_args.kwargs["stages"]), stages)
                 self.assertEqual(context.config.cases, (case,))
                 self.assertEqual(context.config.gemm_backend, policy)
-                self.assertEqual(context.config.relax_triton, relaxed)
                 self.assertEqual(context.config.replay_input_refresh, "on_change")
                 self.assertEqual((context.config.rtol, context.config.atol), (0.02, 0.02))
         # Cases without an override keep the workload-wide policy (fuse_epilogue since v12).
         self.assertEqual(
             get_definition("qwen25_layer", case="prefill_b4_s512").gemm_backend, "fuse_epilogue"
         )
-        self.assertFalse(get_definition("qwen25_layer", case="prefill_b4_s512").relax_triton)

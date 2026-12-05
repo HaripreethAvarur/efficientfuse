@@ -14,12 +14,6 @@ WORKLOAD = Workload(
     gemm_backend="fuse_epilogue",
     rtol=2e-2,
     atol=2e-2,
-    case_overrides={
-        "b8": {
-            "gemm_backend": "fuse_epilogue",
-            "relax_triton": True,
-        },
-    },
     check_case={"batch": 1},
     why="BatchNorm+ReLU are elementwise epilogues on large feature maps; where they are fused "
     "decides how many times each map crosses memory.",

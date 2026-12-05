@@ -47,6 +47,17 @@ def options(compilation):
     return [g.get("options", compilation["options"]) for g in compilation["groups"]]
 
 
+def current_policy_options(archived_options, policy):
+    """Translate old fuse_epilogue lists for comparison with fresh compiler options."""
+    if policy != "fuse_epilogue":
+        return archived_options
+    return [
+        {key: "ATEN,TRITON" if key in BACKEND_LISTS and value == "TRITON" else value
+         for key, value in group.items()}
+        for group in archived_options
+    ]
+
+
 def preflight(context, row, historical, directory):
     import torch
     from efficientfuse.compiler.inductor import CompilerConfig
@@ -66,7 +77,8 @@ def preflight(context, row, historical, directory):
     }:
         raise RuntimeError("Public API candidate set differs from published candidate set")
 
-    config = CompilerConfig(gemm_backend=context.config.gemm_backend, relax_triton=context.config.relax_triton)
+    policy = context.config.gemm_backend
+    config = CompilerConfig(gemm_backend=policy)
     base = config.options(torch._inductor.list_options())
     groups = {}
     for candidate in context.candidates:
@@ -79,23 +91,21 @@ def preflight(context, row, historical, directory):
                    for prep in historical["candidates"][f"{part.id}_{mode}"]["preparations"]
                    if prep.get("compilation") and all(g["status"] == "compiled" for g in prep["compilation"]["groups"])]
         original = options(history[0]) if history else None
-        relaxed = bool(context.config.relax_triton)
-        wanted = [
-            {k: "ATEN,TRITON" if relaxed and k in BACKEND_LISTS and v == "TRITON" else v
-             for k, v in opts.items()} for opts in original
-        ] if original else None
+        wanted = current_policy_options(original, policy) if original is not None else None
         groups[part.id] = {"nodes": part.groups, "published_options": original,
                            "expected_options": wanted, "actual_options": effective}
-    result = {"case": key(row), "input_spec": context.spec.to_dict(), "stages": stages,
+    result = {"case": key(row), "compiler_policy": policy,
+              "input_spec": context.spec.to_dict(), "stages": stages,
               "candidate_ids": [c.id for c in context.candidates],
               "calibration_rounds_per_pass": context.config.rounds, "partitions": groups}
     save(directory / "preflight.json", result)
     if any(g["expected_options"] != g["actual_options"] for g in groups.values()):
-        raise RuntimeError("Published group compiler options differ or are unavailable; see preflight.json")
+        raise RuntimeError("Expected group compiler options differ or are unavailable; see preflight.json")
     headline = read_json(ROOT / row["source_run"] / "candidates.json")
     historical_pick = expected[row["published_candidate_id"].rsplit("_", 1)[0]]
-    assert groups[historical_pick["id"]]["actual_options"] == options(
-        headline[row["planner_candidate_id"]]["compilation"])
+    headline_options = options(headline[row["planner_candidate_id"]]["compilation"])
+    if groups[historical_pick["id"]]["actual_options"] != current_policy_options(headline_options, policy):
+        raise RuntimeError("Fresh group options differ from the published pick under the current policy")
     print(f"Verified published graph, stages, {len(context.candidates)} candidates and group options for {key(row)}",
           flush=True)
 
@@ -219,7 +229,7 @@ def worker(row, published, directory, phase, implementation, result_path, spawn_
                         model, inputs, cache_dir=directory / "decisions", workload=row["workload"],
                         exclusive_gpu=True, search_budget=len(historical["metadata"]["partitions"]),
                         rounds=ROUNDS, seed=spec.seed, rtol=spec.rtol, atol=spec.atol,
-                        gemm_backend=row["configured_policy"], relax_triton=row["policy_category"] == "relaxed",
+                        gemm_backend=row["configured_policy"],
                         replay_input_refresh=manifest["input_refresh"],
                         calibrate_on_miss=phase == "A", progress=lambda line: print(line, flush=True),
                     )

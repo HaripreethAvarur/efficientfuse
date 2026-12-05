@@ -24,7 +24,7 @@ But fusion is a choice, not a law. Between "fuse everything" and "fuse nothing" 
 
 Fusion is not free. In our setup:
 
-1. **Fusing a matrix multiply changes who computes it.** On its own, a matrix multiply runs in NVIDIA's hand-tuned library (cuBLAS; cuDNN for convolutions). Once you fuse an activation or a residual add into it, the compiler must generate its own kernel instead (a Triton template). That kernel saves a memory round trip, but at some shapes it is slower than the library.
+1. **Fusing a matrix multiply changes who computes it.** On its own, a matrix multiply runs in NVIDIA's hand-tuned library (cuBLAS; cuDNN for convolutions). A Triton template can fuse an activation or residual add into the same kernel and save a memory round trip. At some shapes the library kernel is faster. The backend candidates available to Inductor depend on the compiler policy.
 2. **Fusing can mean recomputing.** When a row is too long to fit on the chip, a fused kernel walks it several times. It recomputes the fused steps on every pass, where a split would compute them once and store them.
 3. **Energy is not just time.** Energy is power × time. A grouping that runs slightly longer but draws less power can still use less energy.
 
@@ -76,7 +76,7 @@ The rule is applied three times, with a **runtime allowance** of 5%, 10% and 15%
 
 ### Who won, case by case
 
-One row per layer and input size. The **Compiler** column says how matrix multiplies and convolutions were compiled. "Epilogue fusion" (`gemm_backend="fuse_epilogue"`) fuses the steps after a matrix multiply into one generated kernel with it, as described above. "Default" uses TorchInductor's default settings, under which matrix multiplies and convolutions always run in library kernels, whatever the grouping. The Whisper, DDPM and SD-VAE rows were measured by Bhargav under the default settings.
+One row per layer and input size. The **Compiler** column says how matrix multiplies and convolutions were compiled. "Epilogue fusion" identifies the historical `fuse_epilogue` measurements, which restricted eligible groups to Triton. "Default" identifies measurements taken with TorchInductor's default backend settings. The Whisper, DDPM and SD-VAE rows were measured by Bhargav under the default settings.
 
 "Best split vs full fusion" is the energy of the best partial or separate grouping compared with the best full fusion. Negative means the split uses less energy. The verdict shown is at the 5% allowance; it is the same at 10% and 15% except for DINOv2 with one image (see [the winner at each allowance](#the-winner-at-each-allowance)). Runtime, power and energy for every case follow in [the next tables](#runtime-power-and-energy-case-by-case).
 
@@ -391,7 +391,7 @@ MobileNetV2, EfficientNet and ConvNeXt show splits about 95% cheaper than full f
 ## What these results do not say
 
 - **They show that these cases exist, not how common they are.** The stages and input sizes of the fused layers were chosen after a quick screen, to find where a split can win.
-- **The compiler setting matters.** The rows marked "Epilogue fusion" use `gemm_backend="fuse_epilogue"`: a matrix multiply or convolution fused with other steps uses a generated Triton kernel, and one standing alone uses cuBLAS or cuDNN. The rows marked "Default" (Whisper, DDPM, SD-VAE) use TorchInductor's default settings, so the two groups are not directly comparable. Inductor's max-autotune mode, which benchmarks both, is a stronger baseline that we have not compared against yet.
+- **The compiler setting matters.** In the historical "Epilogue fusion" rows, groups containing a matrix multiply or convolution alongside other compute used Triton-only backend lists. Standalone operations kept Inductor defaults. The "Default" rows (Whisper, DDPM, SD-VAE) used TorchInductor's default settings throughout.
 - **One GPU, one software version.** NVIDIA A40, PyTorch 2.15.0 with CUDA 13.2, bfloat16, inference only, one layer at a time (not whole models).
 - **Only GPU board energy.** NVML measures the GPU card. CPU and host energy are not included, and neither is the one-time energy of compiling and autotuning.
 - **Not every workload has been run.** 21 of the 27 real-model workloads are measured; the rest are listed as "not run yet" in [results/README.md](results/README.md).
@@ -455,7 +455,7 @@ Commit `results/` with your change. If the generated files in `results/` conflic
 
 Each workload is one file in [`src/efficientfuse/workloads/catalog/<group>/`](src/efficientfuse/workloads/catalog/); the file name is the workload name. Copy the closest existing file:
 
-- **A layer of a pretrained model** (e.g. [`language/bert_layer.py`](src/efficientfuse/workloads/catalog/language/bert_layer.py)): load it with `models.huggingface(model_id, "path.to.layer")`, `models.torchvision(...)`, or `models.diffusers(...)`; give its `inputs` per case; and choose `stages`. Stages are either a submodule depth (`stages=1`) or explicit boundaries, `[(name, "submodule.path"), ...]`, where each stage starts at that submodule and runs until the next one starts. Use `"@op"` to start a stage at a top-level operation, e.g. `"@add"` for a residual add. If the layer needs extra arguments (rotary embeddings, `attention_mask=None`), pass them with `call`. Set `gemm_backend="fuse_epilogue"` to use the compiler setting of the results above.
+- **A layer of a pretrained model** (e.g. [`language/bert_layer.py`](src/efficientfuse/workloads/catalog/language/bert_layer.py)): load it with `models.huggingface(model_id, "path.to.layer")`, `models.torchvision(...)`, or `models.diffusers(...)`; give its `inputs` per case; and choose `stages`. Stages are either a submodule depth (`stages=1`) or explicit boundaries, `[(name, "submodule.path"), ...]`, where each stage starts at that submodule and runs until the next one starts. Use `"@op"` to start a stage at a top-level operation, e.g. `"@add"` for a residual add. If the layer needs extra arguments (rotary embeddings, `attention_mask=None`), pass them with `call`. Set `gemm_backend="fuse_epilogue"` to autotune qualifying groups under the current policy.
 - **A synthetic function** (e.g. [`baselines/w4.py`](src/efficientfuse/workloads/catalog/baselines/w4.py)): write the function and use `matrix_cases(...)`; each operation is a stage.
 
 Then run `python main.py check <name>`. It prints the stages and the number of candidates, and fails if any grouping differs from the original model. Keep it to 4–5 stages: each extra stage doubles the measurement time. Finally, run `sbatch run.sh <name>` and commit the file and `results/`.
@@ -518,6 +518,19 @@ is printed and defaults to `$XDG_CACHE_HOME/efficientfuse/decisions` or
 location. Cache-only mode rebuilds the saved route for a matching specialization
 and exits with a nonzero status on a miss. Keep the workload, case, software,
 compiler configuration, and physical GPU the same to reuse a decision.
+
+## Current epilogue fusion policy
+
+`gemm_backend="fuse_epilogue"` enables `max_autotune_gemm=True` and sets the
+GEMM backend list to `ATEN,TRITON` for any group containing a GEMM or convolution
+and another compute operation. Qualifying convolution groups also get
+`ATEN,TRITON` for convolution. Inductor chooses among eligible implementations.
+Standalone operations keep the base compiler options. The same rule applies to
+each group in whole and split plans. The four stock `torch.compile` modes use
+their native settings.
+
+The legacy `relax_triton` argument has no effect. The source fingerprint in the
+decision-cache key separates current policy decisions from earlier results.
 
 ## Calibrate once, deploy in a fresh process
 

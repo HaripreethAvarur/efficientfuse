@@ -64,43 +64,6 @@ class CatalogTests(unittest.TestCase):
             [("op_0",), ("op_1",), ("op_2",)],
         )
 
-    def test_fuse_epilogue_uses_triton_only_for_gemm_plus_epilogue_groups(self):
-        from efficientfuse.compiler.inductor import CompilerConfig
-        from efficientfuse.naming import grouping_name
-
-        graph = captured("w6")[0]
-        names = [stage.name for stage in graph.description.stages]
-        config = CompilerConfig(gemm_backend="fuse_epilogue")
-        base = {"triton.cudagraphs": False}
-        by_name = {grouping_name(p.cuts, names): p for p in enumerate_partitions(graph.description)}
-
-        def backends(grouping):
-            groups = build_partition(graph, by_name[grouping]).groups
-            return [
-                config.group_options(base, g.module).get("max_autotune_gemm_backends")
-                for g in groups
-            ]
-
-        # A GEMM alone keeps cuBLAS; a GEMM fused with its epilogue needs a Triton GEMM.
-        self.assertEqual(backends("[add+layer_norm][matmul][add#2+gelu]"), [None, None, None])
-        self.assertEqual(backends("[add+layer_norm][matmul+add#2+gelu]"), [None, "TRITON"])
-
-    def test_fuse_epilogue_uses_triton_conv_only_for_conv_plus_epilogue_groups(self):
-        import torch
-        import torch.nn.functional as F
-
-        from efficientfuse.compiler.inductor import CompilerConfig
-
-        config = CompilerConfig(gemm_backend="fuse_epilogue")
-        base = {"triton.cudagraphs": False}
-        alone = torch.fx.symbolic_trace(lambda x, w: F.conv2d(x, w))
-        fused = torch.fx.symbolic_trace(lambda x, w: F.relu(F.conv2d(x, w)))
-        # A convolution alone keeps cuDNN; fused with its epilogue it needs the Triton template.
-        self.assertEqual(config.group_options(base, alone), base)
-        options = config.group_options(base, fused)
-        self.assertEqual(options["max_autotune_conv_backends"], "TRITON")
-        self.assertEqual(options["max_autotune_gemm_backends"], "TRITON")
-
     def test_compiled_fan_out_partitions_on_cpu(self):
         import torch
 
