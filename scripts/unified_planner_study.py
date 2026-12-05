@@ -45,7 +45,7 @@ def published_case(published, case="vit_layer/b1"):
         settings = dict(workload=row["workload"], exclusive_gpu=True, selection="unified",
                         search_budget=len(historical["metadata"]["partitions"]), rounds=ROUNDS,
                         seed=spec.seed, rtol=spec.rtol, atol=spec.atol,
-                        gemm_backend=row["configured_policy"], relax_triton=row["policy_category"] == "relaxed",
+                        gemm_backend=row["configured_policy"],
                         replay_input_refresh=manifest["input_refresh"])
         yield row, model, inputs, spec, historical, settings
 

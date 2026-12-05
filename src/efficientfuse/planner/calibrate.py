@@ -71,7 +71,6 @@ class ExperimentContext:
             config=CompilerConfig(
                 str(Path(path) / "compiler") if self.config.compiler_artifacts else None,
                 gemm_backend=self.config.gemm_backend,
-                relax_triton=getattr(self.config, "relax_triton", False),
             ),
             allow_cpu=self.config.device == "cpu",
             warmup_iterations=self.config.warmup_iterations,

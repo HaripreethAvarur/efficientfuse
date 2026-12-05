@@ -17,12 +17,9 @@ class CompilerConfig:
     """Fixed controlled policy. Explicit replay belongs only to graphs.py."""
 
     artifact_dir: str | None = None
-    # default (cuBLAS), autotune (cuBLAS vs Triton), triton (Triton only), or fuse_epilogue:
-    # a group that fuses a GEMM or convolution with other operations uses a Triton GEMM or
-    # convolution template (needed to fuse the neighbouring operations into it); a group holding
-    # only the GEMM or convolution keeps cuBLAS or cuDNN.
+    # fuse_epilogue autotunes groups with a GEMM or convolution and another compute op.
     gemm_backend: str = "default"
-    relax_triton: bool = False
+    relax_triton: bool = False  # Retained for older callers. Both values use the same policy.
 
     def options(self, available_options) -> dict:
         """Options shared by every group (fuse_epilogue adds per-group options; see group_options)."""
@@ -60,14 +57,9 @@ class CompilerConfig:
         has_conv = any(kind in CONV_KINDS for kind in kinds)
         if not (has_gemm or has_conv) or len(kinds) == 1:
             return dict(base)
-        # relax_triton lets Inductor benchmark the library kernel (ATEN) against the Triton
-        # template; otherwise the fused GEMM or convolution must use the Triton template.
-        backends = "ATEN,TRITON" if self.relax_triton else "TRITON"
-        options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": backends}
+        options = {**base, "max_autotune_gemm": True, "max_autotune_gemm_backends": "ATEN,TRITON"}
         if has_conv:
-            # Without ATEN, Inductor uses its Triton convolution template where it applies
-            # (and falls back to cuDNN where no template applies).
-            options["max_autotune_conv_backends"] = backends
+            options["max_autotune_conv_backends"] = "ATEN,TRITON"
         return options
 
 

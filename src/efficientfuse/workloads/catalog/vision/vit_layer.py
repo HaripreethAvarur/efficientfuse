@@ -22,8 +22,6 @@ WORKLOAD = Workload(
     atol=2e-2,
     case_overrides={
         "b1": {
-            "gemm_backend": "fuse_epilogue",
-            "relax_triton": True,
             "stages": [
                 ("attn+norm", "layernorm_before"),
                 ("fc1", "mlp.fc1"),
